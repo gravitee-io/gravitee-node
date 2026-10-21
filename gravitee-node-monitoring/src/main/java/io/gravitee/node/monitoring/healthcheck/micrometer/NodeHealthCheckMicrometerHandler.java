@@ -21,10 +21,10 @@ import io.gravitee.node.monitoring.DefaultProbeEvaluator;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.MeterBinder;
-import io.micrometer.core.lang.NonNull;
 import java.util.Map;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.NonNull;
 
 /**
  * @author David BRASSELY (david.brassely at graviteesource.com)
