@@ -54,7 +54,8 @@ public class VertxHttpServerOptions extends VertxServerOptions {
         HttpServerOptions.DEFAULT_PER_FRAME_WEBSOCKET_COMPRESSION_SUPPORTED;
     public static final int DEFAULT_MAX_WEBSOCKET_MESSAGE_SIZE = HttpServerOptions.DEFAULT_MAX_WEBSOCKET_MESSAGE_SIZE;
     public static final int DEFAULT_MAX_WEBSOCKET_FRAME_SIZE = HttpServerOptions.DEFAULT_MAX_WEBSOCKET_FRAME_SIZE;
-    public static final int DEFAULT_HTTP2_CONNECTION_WINDOW_SIZE = HttpServerOptions.DEFAULT_HTTP2_CONNECTION_WINDOW_SIZE;
+    // Vert.x 5.2 raised its defaults (16 MiB connection, 1 MiB stream): -1 keeps the protocol default (65535) instead.
+    public static final int DEFAULT_HTTP2_CONNECTION_WINDOW_SIZE = -1;
     // No Vert.x equivalent: initialSettings carries the protocol default (65535) rather than a sentinel, so -1 is ours.
     public static final int DEFAULT_HTTP2_STREAM_WINDOW_SIZE = -1;
 
@@ -291,13 +292,14 @@ public class VertxHttpServerOptions extends VertxServerOptions {
         // them. Throughput is capped by window size / round-trip time, so the 65535 bytes protocol default throttles
         // large uploads on latent networks. Both have to be set: the initial settings reach streams only, never the
         // connection, so a stream window raised on its own leaves the connection window as the bottleneck.
-        if (http2ConnectionWindowSize != DEFAULT_HTTP2_CONNECTION_WINDOW_SIZE) {
-            options.setHttp2ConnectionWindowSize(http2ConnectionWindowSize);
-        }
-
-        if (http2StreamWindowSize != DEFAULT_HTTP2_STREAM_WINDOW_SIZE) {
-            options.getInitialSettings().setInitialWindowSize(http2StreamWindowSize);
-        }
+        options.setHttp2ConnectionWindowSize(http2ConnectionWindowSize);
+        options
+            .getInitialSettings()
+            .setInitialWindowSize(
+                http2StreamWindowSize != DEFAULT_HTTP2_STREAM_WINDOW_SIZE
+                    ? http2StreamWindowSize
+                    : Http2Settings.DEFAULT_INITIAL_WINDOW_SIZE
+            );
 
         // Configure websocket. Note: system property 'vertx.disableWebsockets' is no longer set as it acts globally whereas we are per http server.
         if (websocketEnabled) {

@@ -21,6 +21,7 @@ import io.gravitee.node.vertx.client.ssl.SslOptions;
 import io.gravitee.node.vertx.client.ssl.TrustAllTrustOptions;
 import io.gravitee.node.vertx.client.ssl.TrustStore;
 import io.gravitee.node.vertx.proxy.VertxProxyOptionsUtils;
+import io.vertx.core.http.Http2Settings;
 import io.vertx.core.http.HttpVersion;
 import io.vertx.core.http.PoolOptions;
 import io.vertx.core.http.RequestOptions;
@@ -151,15 +152,16 @@ public class VertxHttpClientFactory {
                 options.getInitialSettings().setMaxConcurrentStreams(httpOptions.getHttp2MultiplexingLimit());
             }
 
-            if (httpOptions.getHttp2ConnectionWindowSize() != VertxHttpClientOptions.DEFAULT_HTTP2_CONNECTION_WINDOW_SIZE) {
-                // Http2 connection window size for flow control with the data received from the server.
-                options.setHttp2ConnectionWindowSize(httpOptions.getHttp2ConnectionWindowSize());
-            }
-
-            // Http2 stream window size for flow control with the data received from the server.
-            if (httpOptions.getHttp2StreamWindowSize() != VertxHttpClientOptions.DEFAULT_HTTP2_STREAM_WINDOW_SIZE) {
-                options.getInitialSettings().setInitialWindowSize(httpOptions.getHttp2StreamWindowSize());
-            }
+            // Http2 flow-control windows for the data received from the server. Vert.x 5.2 raised its defaults (16 MiB
+            // connection, 1 MiB stream), so the protocol default (65535) is set explicitly when nothing is configured.
+            options.setHttp2ConnectionWindowSize(httpOptions.getHttp2ConnectionWindowSize());
+            options
+                .getInitialSettings()
+                .setInitialWindowSize(
+                    httpOptions.getHttp2StreamWindowSize() != VertxHttpClientOptions.DEFAULT_HTTP2_STREAM_WINDOW_SIZE
+                        ? httpOptions.getHttp2StreamWindowSize()
+                        : Http2Settings.DEFAULT_INITIAL_WINDOW_SIZE
+                );
 
             // Http2 stream max frame size for the data frames received from the server.
             if (httpOptions.getHttp2MaxFrameSize() != VertxHttpClientOptions.DEFAULT_MAX_FRAME_SIZE) {
