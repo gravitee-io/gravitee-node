@@ -18,9 +18,9 @@ package io.gravitee.node.api.opentelemetry.http;
 import io.vertx.core.MultiMap;
 import io.vertx.core.http.HttpClientRequest;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.http.HttpVersion;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.http.impl.HttpRequestHead;
-import io.vertx.core.http.impl.headers.HeadersMultiMap;
 import io.vertx.core.net.SocketAddress;
 import lombok.Getter;
 import lombok.NonNull;
@@ -47,8 +47,13 @@ public class ObservableHttpClientRequest implements ObservableHttpRequest {
      * Only used for internal Vertx testing; see {@link HttpRequestHead#id() }
      */
     @Override
-    public int id() {
+    public long id() {
         return 0;
+    }
+
+    @Override
+    public HttpVersion version() {
+        return httpClientRequest != null ? httpClientRequest.version() : null;
     }
 
     @Override
