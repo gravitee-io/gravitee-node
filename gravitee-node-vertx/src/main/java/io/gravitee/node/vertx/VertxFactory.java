@@ -152,7 +152,6 @@ public class VertxFactory implements FactoryBean<Vertx> {
                 Arrays.asList(
                     MetricsDomain.DATAGRAM_SOCKET.toCategory(),
                     MetricsDomain.NAMED_POOLS.toCategory(),
-                    MetricsDomain.VERTICLES.toCategory(),
                     MetricsDomain.EVENT_BUS.toCategory()
                 )
             );
@@ -168,9 +167,12 @@ public class VertxFactory implements FactoryBean<Vertx> {
 
         String namesVersion = environment.getProperty("services.metrics.prometheus.naming.version");
 
-        // Ensure compatibility with previous labels (Vertx 3.x)
+        // Vert.x 5.2 removed the Vert.x 3.x metric names
         if (PROMETHEUS_LABEL_VERSION_3_10.equals(namesVersion)) {
-            micrometerMetricsOptions.setMetricsNaming(MetricsNaming.v3Names());
+            log.warn(
+                "Metric names version {} is no longer supported and is ignored, default metric names are used",
+                PROMETHEUS_LABEL_VERSION_3_10
+            );
         }
 
         // Read labels
@@ -277,7 +279,11 @@ public class VertxFactory implements FactoryBean<Vertx> {
         String value;
         int counter = 0;
         while ((value = environment.getProperty(baseProperty + "[" + (counter++) + "]")) != null) {
-            metricsDomains.add(MetricsDomain.valueOf(value.trim().toUpperCase()));
+            try {
+                metricsDomains.add(MetricsDomain.valueOf(value.trim().toUpperCase()));
+            } catch (IllegalArgumentException e) {
+                log.warn("Unknown metrics domain [{}] is ignored", value);
+            }
         }
     }
 
