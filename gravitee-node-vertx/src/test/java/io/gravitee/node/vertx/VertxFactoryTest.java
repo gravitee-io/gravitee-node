@@ -105,22 +105,37 @@ class VertxFactoryTest {
     }
 
     @Test
-    void should_enable_metrics_with_vertx_v3_names() throws Exception {
+    void should_ignore_vertx_v3_names() throws Exception {
         enableMetrics();
         environment.setProperty("services.metrics.prometheus.naming.version", "3.10");
 
-        try (final MockedStatic<MetricsNaming> staticMetricsNaming = mockStatic(MetricsNaming.class)) {
-            final MetricsNaming v3Naming = new MetricsNaming();
-            staticMetricsNaming.when(MetricsNaming::v3Names).thenReturn(v3Naming);
-            cut.getObject();
+        cut.getObject();
 
-            verify(vertxBuilder).with(
-                argThat(options -> {
-                    final MicrometerMetricsOptions metricsOptions = (MicrometerMetricsOptions) options.getMetricsOptions();
-                    return Objects.equals(v3Naming, metricsOptions.getMetricsNaming());
-                })
-            );
-        }
+        verify(vertxBuilder).with(
+            argThat(options -> {
+                final MicrometerMetricsOptions metricsOptions = (MicrometerMetricsOptions) options.getMetricsOptions();
+                return Objects.equals(
+                    MetricsNaming.v4Names().getHttpRequestsCount(),
+                    metricsOptions.getMetricsNaming().getHttpRequestsCount()
+                );
+            })
+        );
+    }
+
+    @Test
+    void should_ignore_unknown_metrics_domain() throws Exception {
+        enableMetrics();
+        environment.setProperty("services.metrics.domains[0]", "verticles");
+        environment.setProperty("services.metrics.domains[1]", "http_server");
+
+        cut.getObject();
+
+        verify(vertxBuilder).with(
+            argThat(options -> {
+                final MicrometerMetricsOptions metricsOptions = (MicrometerMetricsOptions) options.getMetricsOptions();
+                return !metricsOptions.getDisabledMetricsCategories().contains(MetricsDomain.HTTP_SERVER.toCategory());
+            })
+        );
     }
 
     @Test
@@ -267,9 +282,11 @@ class VertxFactoryTest {
                     .getMeters()
                     .stream()
                     .map(meter -> meter.getId().getName())
+                    // Registered on the first GC event only, so present or not depending on the JVM run
+                    .filter(name -> !name.equals("jvm.gc.pause") && !name.equals("jvm.gc.concurrent.phase.time"))
                     .collect(Collectors.toSet());
 
-                assertThat(meterNames).containsExactly(
+                assertThat(meterNames).containsExactlyInAnyOrder(
                     "system.load.average.1m",
                     "jvm.gc.max.data.size",
                     "system.cpu.usage",
