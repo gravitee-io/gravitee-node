@@ -452,6 +452,7 @@ class DefaultLicenseFactoryTest {
             "am-certificate-aws",
             "am-certificate-aws-cloudhsm",
             "am-certificate-oci-kms",
+            "am-certificate-azure-hsm",
             "am-extgrant-xaa",
             "am-policy-authzen",
             "apim-policy-graphql-ratelimit",
