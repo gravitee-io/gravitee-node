@@ -20,8 +20,8 @@ import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServerOptions;
 import io.vertx.core.http.WebSocketClientOptions;
 import io.vertx.core.http.impl.CleanableHttpClient;
-import io.vertx.core.http.impl.CleanableWebSocketClient;
 import io.vertx.core.http.impl.WebSocketClientImpl;
+import io.vertx.core.internal.CleanableResource;
 import io.vertx.core.net.ClientOptionsBase;
 import io.vertx.core.net.NetClientOptions;
 import io.vertx.core.net.PemKeyCertOptions;
@@ -31,6 +31,7 @@ import io.vertx.rxjava3.core.http.HttpClientResponse;
 import io.vertx.rxjava3.core.http.HttpServer;
 import io.vertx.rxjava3.core.http.WebSocketClient;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.security.cert.CertificateException;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -283,7 +284,7 @@ class TrustAllHostnameVerificationTest {
         }
     }
 
-    private WebSocketClientOptions webSocketClientOptions(SslOptions sslOptions) throws IllegalAccessException {
+    private WebSocketClientOptions webSocketClientOptions(SslOptions sslOptions) throws Exception {
         WebSocketClient client = VertxWebSocketClientFactory.builder()
             .vertx(vertx)
             .nodeConfiguration(nodeConfiguration)
@@ -292,13 +293,9 @@ class TrustAllHostnameVerificationTest {
             .build()
             .createWebSocketClient();
         try {
-            Field delegate = ReflectionUtils.findField(
-                CleanableWebSocketClient.class,
-                "delegate",
-                io.vertx.core.http.WebSocketClient.class
-            );
-            delegate.setAccessible(true);
-            WebSocketClientImpl impl = (WebSocketClientImpl) delegate.get(client.getDelegate());
+            Method resourceGetter = CleanableResource.class.getDeclaredMethod("get");
+            resourceGetter.setAccessible(true);
+            WebSocketClientImpl impl = (WebSocketClientImpl) resourceGetter.invoke(client.getDelegate());
             Field options = ReflectionUtils.findField(WebSocketClientImpl.class, "options", WebSocketClientOptions.class);
             options.setAccessible(true);
             return (WebSocketClientOptions) options.get(impl);
