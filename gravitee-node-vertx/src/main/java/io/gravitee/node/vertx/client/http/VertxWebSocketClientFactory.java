@@ -85,14 +85,12 @@ public class VertxWebSocketClientFactory {
         configureProxy(options);
         configureSsl(options, target);
 
-        // See VertxHttpClientFactory#sharedClientName.
-        final String clientName = VertxHttpClientFactory.sharedClientName(shared, name);
-        if (clientName != null) {
-            options.setName(clientName);
+        if (name != null) {
+            options.setName(name);
         }
 
         return options
-            .setShared(true)
+            .setShared(shared)
             .setDefaultPort(VertxHttpClientFactory.getPort(target, VertxHttpClientFactory.isSecureProtocol(target.getProtocol())))
             .setDefaultHost(target.getHost());
     }
