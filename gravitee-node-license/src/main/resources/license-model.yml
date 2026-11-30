@@ -106,6 +106,7 @@ packs:
             - am-certificate-aws
             - am-certificate-aws-cloudhsm
             - am-certificate-oci-kms
+            - am-certificate-azure-hsm
     enterprise-alert-engine:
         features:
             - alert-engine

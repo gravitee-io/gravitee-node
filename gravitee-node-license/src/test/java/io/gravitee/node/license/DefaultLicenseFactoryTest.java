@@ -438,6 +438,7 @@ class DefaultLicenseFactoryTest {
             "am-certificate-aws",
             "am-certificate-aws-cloudhsm",
             "am-certificate-oci-kms",
+            "am-certificate-azure-hsm",
             "apim-policy-graphql-ratelimit",
             "apim-policy-interops-a-idp",
             "apim-policy-interops-r-idp",
