@@ -23,12 +23,14 @@ import io.vertx.core.internal.VertxInternal;
 import io.vertx.core.internal.net.NetSocketInternal;
 import io.vertx.core.internal.net.SslChannelProvider;
 import io.vertx.core.internal.net.SslHandshakeCompletionHandler;
+import io.vertx.core.internal.tls.ServerSslContextManager;
+import io.vertx.core.internal.tls.ServerSslContextProvider;
 import io.vertx.core.internal.tls.SslContextManager;
-import io.vertx.core.internal.tls.SslContextProvider;
 import io.vertx.core.net.HostAndPort;
 import io.vertx.core.net.NetServerOptions;
 import io.vertx.core.net.ServerSSLOptions;
 import java.net.InetSocketAddress;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -38,7 +40,7 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * The public {@code NetSocket#upgradeToSsl()} cannot be used: it resolves the SSL context asynchronously, and a
  * ClientHello read in the meantime is queued by Vert.x instead of reaching the {@code SslHandler}, so the client
- * waits forever for its ServerHello. This class relies on Vert.x internal API (checked against Vert.x 5.0.12) and
+ * waits forever for its ServerHello. This class relies on Vert.x internal API (checked against Vert.x 5.2.3, mirroring its {@code NetSocketImpl#sslUpgrade}) and
  * must be re-validated on every Vert.x upgrade.
  */
 final class SynchronousTlsInstaller {
@@ -50,29 +52,26 @@ final class SynchronousTlsInstaller {
     private final ServerSSLOptions sslOptions;
     private final long handshakeTimeout;
     private final TimeUnit handshakeTimeoutUnit;
-    private final Future<SslContextProvider> provider;
+    /** ALPN protocols, or {@code null} when ALPN is disabled. */
+    private final List<String> applicationLayerProtocols;
+    private final Future<ServerSslContextProvider> provider;
 
     SynchronousTlsInstaller(VertxInternal vertx, NetServerOptions options) {
         this.vertx = vertx;
         this.sslOptions = options.getSslOptions();
         this.handshakeTimeout = options.getSslHandshakeTimeout();
         this.handshakeTimeoutUnit = options.getSslHandshakeTimeoutUnit();
-        final SslContextManager manager = new SslContextManager(
+        this.applicationLayerProtocols = sslOptions.isUseAlpn() ? sslOptions.getApplicationLayerProtocols() : null;
+        final ServerSslContextManager manager = new ServerSslContextManager(
             SslContextManager.resolveEngineOptions(options.getSslEngineOptions(), options.isUseAlpn())
         );
-        this.provider = manager.resolveSslContextProvider(
-            sslOptions,
-            null,
-            sslOptions.getClientAuth(),
-            sslOptions.getApplicationLayerProtocols(),
-            vertx.getOrCreateContext()
-        );
+        this.provider = manager.resolveSslContextProvider(sslOptions, vertx.getOrCreateContext());
     }
 
     /**
      * Completes when the SSL context is ready; the server must not listen before.
      */
-    Future<SslContextProvider> ready() {
+    Future<ServerSslContextProvider> ready() {
         return provider;
     }
 
@@ -84,11 +83,16 @@ final class SynchronousTlsInstaller {
     void install(NetSocketInternal socket, Runnable onHandshakeSuccess) {
         final ChannelHandlerContext context = socket.channelHandlerContext();
         final ChannelPipeline pipeline = context.pipeline();
-        final SslChannelProvider channelProvider = new SslChannelProvider(vertx, provider.result(), sslOptions.isSni());
+        final SslChannelProvider channelProvider = new SslChannelProvider(
+            vertx,
+            provider.result(),
+            sslOptions.isSni(),
+            applicationLayerProtocols
+        );
         final InetSocketAddress remote = (InetSocketAddress) context.channel().remoteAddress();
 
         final ChannelHandler sslHandler = channelProvider.createServerHandler(
-            false,
+            applicationLayerProtocols,
             handshakeTimeout,
             handshakeTimeoutUnit,
             HostAndPort.create(remote.getHostString(), remote.getPort())
