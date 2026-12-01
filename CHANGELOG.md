@@ -1,3 +1,10 @@
+## [9.22.3](https://github.com/gravitee-io/gravitee-node/compare/9.22.2...9.22.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* **cache:** stop bundling vertx-core and Netty in the Redis cache plugin ([f3da27d](https://github.com/gravitee-io/gravitee-node/commit/f3da27d388a4d5890d3dd38150987f153bcccc14))
+
 ## [9.22.2](https://github.com/gravitee-io/gravitee-node/compare/9.22.1...9.22.2) (2026-11-25)
 
 
