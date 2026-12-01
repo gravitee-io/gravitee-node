@@ -1,3 +1,10 @@
+## [9.23.1](https://github.com/gravitee-io/gravitee-node/compare/9.23.0...9.23.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** bump gravitee-kubernetes to 4.0.1 ([99cb096](https://github.com/gravitee-io/gravitee-node/commit/99cb096063dde8521d1863f430762e84c934fe74))
+
 # [9.23.0](https://github.com/gravitee-io/gravitee-node/compare/9.22.3...9.23.0) (2026-12-01)
 
 
