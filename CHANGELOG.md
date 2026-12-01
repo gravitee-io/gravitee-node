@@ -1,3 +1,10 @@
+# [7.29.0](https://github.com/gravitee-io/gravitee-node/compare/7.28.2...7.29.0) (2026-12-01)
+
+
+### Features
+
+* am-certificate-azure-hsm license feature ([33f2fd9](https://github.com/gravitee-io/gravitee-node/commit/33f2fd986f7c5102b30548731eac2863582caf47))
+
 ## [7.28.2](https://github.com/gravitee-io/gravitee-node/compare/7.28.1...7.28.2) (2026-09-29)
 
 
