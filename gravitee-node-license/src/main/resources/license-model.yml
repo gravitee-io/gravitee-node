@@ -4,6 +4,21 @@ attributes:
     apim-portals-max:
         type: integer
         limit: true
+    gamma-users-max:
+        type: integer
+        limit: true
+    ai-gateway-requests-per-month-max:
+        type: integer
+        limit: true
+    ai-gateways-max:
+        type: integer
+        limit: true
+    ai-gateway-keys-max:
+        type: integer
+        limit: true
+    ai-gateway-log-retention-days-max:
+        type: integer
+        limit: true
 
 packs:
     enterprise-features:
@@ -367,6 +382,41 @@ packs:
             - gamma-edge-module # module: gravitee-gamma-module-edge
             - gamma-edge-reactor # reactor: gravitee-reactor-edge
 
+    # Every AI Gateway feature but MCP tools: Free carries it, and the Team and Enterprise tiers add their own packs on top.
+    ai-gateway-free:
+        features:
+            - gamma-ai-gateway-module # module: gravitee-gamma-module-aihub
+            - gamma-ai-gateway-reactor # reactor: gravitee-reactor-aihub
+            - gamma-ai-gateway-policy # policy: gravitee-policy-aihub
+
+            - apim-llm-proxy-reactor # reactor: gravitee-reactor-llm-proxy, endpoint: gravitee-endpoint-llm-proxy, entrypoint: gravitee-entrypoint-llm-proxy
+            - apim-policy-cost-ratelimit # policy: gravitee-policy-cost-ratelimit
+            - apim-policy-token-ratelimit # policy: gravitee-policy-token-ratelimit
+            - apim-ai-policy-routing # policy: gravitee-policy-ai-routing
+            - apim-ai-policy-token-compression # policy: gravitee-policy-ai-token-compression
+
+            - gamma-aim-guardrails # reactor: gravitee-reactor-guardrails
+            - gamma-aim-guardrails-policy-llm-rule # policy: gravitee-policy-guardrail-llm-rule
+            - gamma-aim-guardrails-policy-llm-pii-regex # policy: gravitee-policy-guardrail-llm-pii-regex
+            - gamma-aim-guardrails-policy-llm-decision-binary # policy: gravitee-policy-guardrail-llm-decision-binary
+            - gamma-aim-guardrails-policy-llm-decision-scoring # policy: gravitee-policy-guardrail-llm-decision-scoring
+            - gamma-aim-guardrails-resource-decision-model-remote # resource: decision model
+            - gamma-aim-guardrails-policy-llm-pii-redaction # policy: gravitee-policy-guardrail-llm-pii-redaction
+            - gamma-aim-guardrails-resource-token-classification-remote # resource: token classification model
+            - gamma-aim-guardrails-policy-llm-http-evaluator # policy: gravitee-policy-guardrail-llm-http-evaluator
+            # The remote token classification resource declares this feature, not gamma-aim-guardrails-resource-token-classification-remote.
+            - apim-ai-resource-model-token-classification # resource: gravitee-resource-ai-model-token-classification-remote
+
+    # Added to the base layer by the Team tier.
+    ai-gateway-team:
+        features:
+            - gamma-ai-gateway-private-models # not a plugin. Private or self-hosted model providers in the AI Gateway
+            - apim-openid-connect-sso # not a plugin. Feature is in the UI
+
+            - apim-mcp-proxy-reactor # policy: gravitee-policy-mcp-acl, reactor: gravitee-reactor-mcp-proxy, endpoint: gravitee-endpoint-mcp-proxy, entrypoint: gravitee-entrypoint-mcp-proxy
+            - gamma-aim-entrypoint-mcp-studio # entrypoint: gravitee-entrypoint-mcp-studio
+            - gamma-aim-endpoint-tools-mcp # endpoint: gravitee-endpoint-tools-mcp
+
     gravitee-cloud:
         features:
             - cache-cloud-redis # resource: cache-cloud-redis
@@ -404,4 +454,23 @@ tiers:
             - enterprise
         attributes:
             apim-portals-max: 10
+    ai-gateway-free:
+        packs:
+            - ai-gateway-free
+        attributes:
+            gamma-users-max: 3
+            ai-gateway-requests-per-month-max: 100000
+            ai-gateways-max: 1
+            ai-gateway-keys-max: 10
+            ai-gateway-log-retention-days-max: 7
+    # No key cap.
+    ai-gateway-team:
+        packs:
+            - ai-gateway-free
+            - ai-gateway-team
+        attributes:
+            gamma-users-max: 10
+            ai-gateway-requests-per-month-max: 250000
+            ai-gateways-max: 3
+            ai-gateway-log-retention-days-max: 7
     ############################################################################
