@@ -22,6 +22,8 @@ import io.gravitee.node.api.certificate.KeyStoreLoaderOptions;
 import io.gravitee.node.api.certificate.TrustStoreLoaderOptions;
 import io.gravitee.node.api.server.ServerOptions;
 import io.gravitee.node.vertx.server.http.VertxHttpServerOptions;
+import io.gravitee.node.vertx.server.ssl.NamedGroupsJdkSSLEngineOptions;
+import io.gravitee.node.vertx.server.ssl.NamedGroupsOpenSSLEngineOptions;
 import io.gravitee.node.vertx.server.tcp.VertxTcpServerOptions;
 import io.vertx.core.http.ClientAuth;
 import io.vertx.core.net.*;
@@ -37,6 +39,7 @@ import org.springframework.core.env.Environment;
  * @author Jeoffrey HAEYAERT (jeoffrey.haeyaert at graviteesource.com)
  * @author GraviteeSource Team
  */
+@CustomLog
 @Getter
 @SuperBuilder
 @AllArgsConstructor
@@ -105,6 +108,15 @@ public class VertxServerOptions implements ServerOptions {
     protected boolean sendClientCertificateAuthorities = DEFAULT_SEND_CLIENT_CERTIFICATE_AUTHORITIES;
 
     protected List<String> authorizedTlsCipherSuites;
+
+    /**
+     * TLS key exchange groups this listener accepts, in order of preference, e.g. {@code X25519MLKEM768}. They replace
+     * the JVM-wide {@code jdk.tls.namedGroups} for this listener only; {@code null} keeps the JVM default.
+     * <p>
+     * The JDK engine silently ignores the names it does not support, so a list where no name is supported fails
+     * every handshake. The OpenSSL engine fails the handshake on an unsupported name.
+     */
+    protected List<String> namedGroups;
 
     @Builder.Default
     protected boolean haProxyProtocol = DEFAULT_HAPROXY_PROTOCOL;
@@ -196,6 +208,11 @@ public class VertxServerOptions implements ServerOptions {
                 )
             );
             this.authorizedTlsCipherSuites(environment.getProperty(prefix + ".ssl.tlsCiphers", List.class));
+            final List<String> namedGroups = getNamedGroups(prefix + ".ssl.namedGroups");
+            if (namedGroups != null) {
+                log.info("Server [{}] restricts the TLS key exchange to the named groups {}", prefix, namedGroups);
+            }
+            this.namedGroups(namedGroups);
 
             final String clientAuthValue = environment.getProperty(prefix + ".ssl.clientAuth", DEFAULT_CLIENT_AUTH).toUpperCase();
 
@@ -266,6 +283,20 @@ public class VertxServerOptions implements ServerOptions {
             return certificates;
         }
 
+        /** Reads a YAML list or a comma-separated value; {@code null} when the key is absent. */
+        protected List<String> getNamedGroups(String key) {
+            if (!environment.containsProperty(key) && !environment.containsProperty(key + "[0]")) {
+                return null;
+            }
+
+            return getArrayValues(key)
+                .stream()
+                .flatMap(value -> Arrays.stream(value.split(",")))
+                .map(String::trim)
+                .filter(name -> !name.isEmpty())
+                .toList();
+        }
+
         protected List<String> getArrayValues(String prefix) {
             final List<String> values = new ArrayList<>();
 
@@ -295,7 +326,11 @@ public class VertxServerOptions implements ServerOptions {
 
     protected final void setupTcp(TCPSSLOptions options, KeyCertOptions keyCertOptions, TrustOptions trustOptions) {
         if (this.secured) {
-            if (openssl) {
+            if (namedGroups != null) {
+                options.setSslEngineOptions(
+                    openssl ? new NamedGroupsOpenSSLEngineOptions(namedGroups) : new NamedGroupsJdkSSLEngineOptions(namedGroups)
+                );
+            } else if (openssl) {
                 options.setSslEngineOptions(new OpenSSLEngineOptions());
             }
 

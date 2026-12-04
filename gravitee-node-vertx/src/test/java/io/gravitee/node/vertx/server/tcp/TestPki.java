@@ -34,14 +34,14 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 
 /** Throwaway PKI for the tests: a CA and a server certificate, written as PKCS12 stores. */
-final class TestPki {
+public final class TestPki {
 
     static final char[] PWD = "secret".toCharArray();
     private static long serial = System.nanoTime();
 
-    record Ident(KeyPair keys, X509Certificate cert) {}
+    public record Ident(KeyPair keys, X509Certificate cert) {}
 
-    static Ident ca(String cn) throws Exception {
+    public static Ident ca(String cn) throws Exception {
         KeyPair kp = rsa();
         X500Name n = new X500Name("CN=" + cn);
         var b = new JcaX509v3CertificateBuilder(n, next(), from(), to(), n, kp.getPublic());
@@ -49,7 +49,7 @@ final class TestPki {
         return new Ident(kp, new JcaX509CertificateConverter().getCertificate(b.build(signer(kp))));
     }
 
-    static Ident leaf(Ident ca, String cn, String san) throws Exception {
+    public static Ident leaf(Ident ca, String cn, String san) throws Exception {
         KeyPair kp = rsa();
         var b = new JcaX509v3CertificateBuilder(
             new X500Name(ca.cert.getSubjectX500Principal().getName()),
@@ -63,18 +63,18 @@ final class TestPki {
         return new Ident(kp, new JcaX509CertificateConverter().getCertificate(b.build(signer(ca.keys))));
     }
 
-    static void writeKeyStore(Path file, Ident ca, Ident leaf) throws Exception {
+    public static void writeKeyStore(Path file, Ident ca, Ident leaf) throws Exception {
         KeyStore ks = KeyStore.getInstance("PKCS12");
         ks.load(null, null);
         ks.setKeyEntry("server", leaf.keys.getPrivate(), PWD, new X509Certificate[] { leaf.cert, ca.cert });
         store(ks, file);
     }
 
-    static void writeTrustStore(Path file, Ident ca) throws Exception {
+    public static void writeTrustStore(Path file, Ident ca) throws Exception {
         store(trustOf(ca), file);
     }
 
-    static KeyStore trustOf(Ident ca) throws Exception {
+    public static KeyStore trustOf(Ident ca) throws Exception {
         KeyStore ks = KeyStore.getInstance("PKCS12");
         ks.load(null, null);
         ks.setCertificateEntry("ca", ca.cert);

@@ -229,6 +229,41 @@ class VertxHttpServerOptionsTest {
     }
 
     @Test
+    void should_not_restrict_named_groups_by_default() {
+        final VertxHttpServerOptions options = VertxHttpServerOptions.builder().prefix("servers[0]").environment(environment).build();
+
+        assertThat(options.getNamedGroups()).isNull();
+    }
+
+    @Test
+    void should_read_named_groups_from_a_comma_separated_value() {
+        environment.setProperty("servers[0].ssl.namedGroups", "X25519MLKEM768, SecP256r1MLKEM768,x25519");
+
+        final VertxHttpServerOptions options = VertxHttpServerOptions.builder().prefix("servers[0]").environment(environment).build();
+
+        assertThat(options.getNamedGroups()).containsExactly("X25519MLKEM768", "SecP256r1MLKEM768", "x25519");
+    }
+
+    @Test
+    void should_read_named_groups_from_a_list() {
+        environment.setProperty("servers[0].ssl.namedGroups[0]", "X25519MLKEM768");
+        environment.setProperty("servers[0].ssl.namedGroups[1]", " secp384r1 ");
+
+        final VertxHttpServerOptions options = VertxHttpServerOptions.builder().prefix("servers[0]").environment(environment).build();
+
+        assertThat(options.getNamedGroups()).containsExactly("X25519MLKEM768", "secp384r1");
+    }
+
+    @Test
+    void should_read_an_empty_named_groups_value_as_an_empty_list() {
+        environment.setProperty("servers[0].ssl.namedGroups", " , ");
+
+        final VertxHttpServerOptions options = VertxHttpServerOptions.builder().prefix("servers[0]").environment(environment).build();
+
+        assertThat(options.getNamedGroups()).isEmpty();
+    }
+
+    @Test
     void should_build_from_environment_configuration_with_pem_keystore() {
         environment.setProperty("servers[0].ssl.keystore.type", "pem");
         environment.setProperty("servers[0].ssl.keystore.certificates[0].cert", "cert1.pem");
