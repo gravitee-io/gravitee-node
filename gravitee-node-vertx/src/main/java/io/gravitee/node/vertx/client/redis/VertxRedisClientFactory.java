@@ -61,7 +61,7 @@ import lombok.RequiredArgsConstructor;
  *   <li>{@code useSsl}</li>
  *   <li>{@code username}</li>
  *   <li>{@code password} (never logged)</li>
- *   <li>sentinel {@code masterId} and sorted {@code nodes}</li>
+ *   <li>sentinel {@code masterId}, {@code password} (never logged) and sorted {@code nodes}</li>
  *   <li>cluster {@code useReplicas} and sorted {@code nodes}</li>
  * </ul>
  *
@@ -102,7 +102,7 @@ public class VertxRedisClientFactory {
                 log.debug("Reusing Redis client for {}, refs={}", summary(options), existing.refCount.get());
                 return existing;
             }
-            Redis client = Redis.createClient(vertx, buildRedisOptions(options));
+            Redis client = newClient(options);
             log.info("Created Redis client for {}", summary(options));
             return new SharedRedisClient(client, new AtomicInteger(1));
         });
@@ -154,6 +154,13 @@ public class VertxRedisClientFactory {
             throw new IllegalArgumentException("RedisClientOptions must not be null");
         }
         log.info("Created dedicated Redis client for {}", summary(options));
+        return newClient(options);
+    }
+
+    private Redis newClient(RedisClientOptions options) {
+        if (SplitCredentialsSentinelRedis.appliesTo(options)) {
+            return SplitCredentialsSentinelRedis.create(vertx, options, this::buildRedisOptions);
+        }
         return Redis.createClient(vertx, buildRedisOptions(options));
     }
 
@@ -214,7 +221,7 @@ public class VertxRedisClientFactory {
 
     /**
      * Build the dedup key: host, port, useSsl, username, password, and sentinel
-     * topology. The key is kept internal to this class and never logged.
+     * topology and password. The key is kept internal to this class and never logged.
      */
     private static String dedupKey(RedisClientOptions options) {
         StringBuilder sb = new StringBuilder();
@@ -229,6 +236,7 @@ public class VertxRedisClientFactory {
         RedisSentinelOptions sentinel = options.getSentinel();
         if (sentinel != null && sentinel.isEnabled() && sentinel.getNodes() != null && !sentinel.getNodes().isEmpty()) {
             sb.append("|sentinel=").append(nullSafe(sentinel.getMasterId()));
+            sb.append("|spw=").append(nullSafe(sentinel.getPassword()));
             // Sort nodes so the key is stable regardless of declaration order.
             List<HostAndPort> sortedNodes = sentinel.getNodes().stream().sorted(VertxRedisClientFactory::compareNode).toList();
             for (HostAndPort node : sortedNodes) {
