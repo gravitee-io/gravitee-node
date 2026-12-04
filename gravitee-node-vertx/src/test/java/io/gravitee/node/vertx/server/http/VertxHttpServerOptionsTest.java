@@ -463,7 +463,7 @@ class VertxHttpServerOptionsTest {
 
         final HttpServerOptions httpServerOptions = options.createHttpServerOptions(mock(KeyCertOptions.class), mock(TrustOptions.class));
 
-        assertThat(httpServerOptions.getHttp2ConnectionWindowSize()).isEqualTo(HttpServerOptions.DEFAULT_HTTP2_CONNECTION_WINDOW_SIZE);
+        assertThat(httpServerOptions.getHttp2ConnectionWindowSize()).isEqualTo(VertxHttpServerOptions.DEFAULT_HTTP2_CONNECTION_WINDOW_SIZE);
         assertThat(httpServerOptions.getInitialSettings().getInitialWindowSize()).isEqualTo(Http2Settings.DEFAULT_INITIAL_WINDOW_SIZE);
     }
 
@@ -490,7 +490,7 @@ class VertxHttpServerOptionsTest {
         assertThat(httpServerOptions.getInitialSettings().getInitialWindowSize()).isEqualTo(Integer.valueOf(HTTP2_STREAM_WINDOW_SIZE));
         // The initial settings reach streams only, and Vert.x resizes the connection window solely on a strictly
         // positive value, so a stream window set on its own leaves the connection capped at the protocol default.
-        assertThat(httpServerOptions.getHttp2ConnectionWindowSize()).isEqualTo(HttpServerOptions.DEFAULT_HTTP2_CONNECTION_WINDOW_SIZE);
+        assertThat(httpServerOptions.getHttp2ConnectionWindowSize()).isEqualTo(VertxHttpServerOptions.DEFAULT_HTTP2_CONNECTION_WINDOW_SIZE);
     }
 
     @Test

@@ -15,13 +15,14 @@ import io.gravitee.node.vertx.client.ssl.pem.PEMTrustStore;
 import io.gravitee.node.vertx.client.ssl.pkcs12.PKCS12KeyStore;
 import io.gravitee.node.vertx.client.ssl.pkcs12.PKCS12TrustStore;
 import io.vertx.core.http.WebSocketClientOptions;
-import io.vertx.core.http.impl.CleanableWebSocketClient;
 import io.vertx.core.http.impl.WebSocketClientImpl;
+import io.vertx.core.internal.CleanableResource;
 import io.vertx.core.net.ProxyType;
 import io.vertx.rxjava3.core.Vertx;
 import io.vertx.rxjava3.core.http.WebSocketClient;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.Base64;
 import java.util.Objects;
 import lombok.SneakyThrows;
@@ -435,14 +436,10 @@ class VertxWebSocketClientFactoryTest {
         }
     }
 
-    private static WebSocketClientOptions extractWebSocketClientOptions(WebSocketClient webSocketClient) throws IllegalAccessException {
-        Field webSocketClientImplField = ReflectionUtils.findField(
-            CleanableWebSocketClient.class,
-            "delegate",
-            io.vertx.core.http.WebSocketClient.class
-        );
-        webSocketClientImplField.setAccessible(true);
-        WebSocketClientImpl webSocketClientImpl = (WebSocketClientImpl) webSocketClientImplField.get(webSocketClient.getDelegate());
+    private static WebSocketClientOptions extractWebSocketClientOptions(WebSocketClient webSocketClient) throws Exception {
+        Method resourceGetter = CleanableResource.class.getDeclaredMethod("get");
+        resourceGetter.setAccessible(true);
+        WebSocketClientImpl webSocketClientImpl = (WebSocketClientImpl) resourceGetter.invoke(webSocketClient.getDelegate());
 
         Field websocketClientOptions = ReflectionUtils.findField(WebSocketClientImpl.class, "options", WebSocketClientOptions.class);
         websocketClientOptions.setAccessible(true);

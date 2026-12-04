@@ -27,9 +27,7 @@ import io.reactivex.rxjava3.core.Single;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
-import io.vertx.core.http.HttpClientOptions;
 import io.vertx.core.http.HttpMethod;
-import io.vertx.core.http.impl.CleanableHttpClient;
 import io.vertx.core.internal.CloseFuture;
 import io.vertx.core.internal.ContextInternal;
 import io.vertx.core.internal.VertxInternal;
@@ -54,8 +52,8 @@ import org.junit.jupiter.api.DisplayNameGenerator;
 import org.junit.jupiter.api.Test;
 
 /**
- * Guards the shared-client workaround of {@link VertxHttpClientFactory#sharedClientName(boolean, String)}: clients must
- * leave the close future of the context that created them once closed, including after they opened real connections.
+ * Guards against the client leak of Vert.x 5.0 (fixed in 5.2): clients created by the factories must leave the close
+ * future of the context that created them once closed, including after they opened real connections.
  */
 @DisplayNameGeneration(DisplayNameGenerator.ReplaceUnderscores.class)
 class VertxClientCloseFutureRetentionTest {
@@ -167,7 +165,6 @@ class VertxClientCloseFutureRetentionTest {
         HttpClient first = httpClient(server1, false, "test");
         HttpClient second = httpClient(server2, false, "test");
         try {
-            assertThat(((CleanableHttpClient) first.getDelegate()).options().getName()).startsWith("test-");
             assertThat(body(first).blockingGet()).isEqualTo("server1");
             assertThat(body(second).blockingGet()).isEqualTo("server2");
         } finally {
@@ -213,23 +210,6 @@ class VertxClientCloseFutureRetentionTest {
                 .onErrorReturnItem(false)
                 .blockingGet()
         ).isFalse();
-    }
-
-    @Test
-    void should_still_leak_when_the_client_comes_straight_from_vertx() throws Exception {
-        // This watches the Vert.x version this module is built against (vertx.version from gravitee-bom), the one the
-        // gateway ships with it.
-        Context eventLoop = eventLoops.get(0);
-        CloseFuture closeFuture = closeFuture(eventLoop);
-        int before = retained(closeFuture);
-
-        for (int i = 0; i < CLIENTS; i++) {
-            onContext(eventLoop, () -> vertx.getDelegate().createHttpClient(new HttpClientOptions()).close()).await(10, TimeUnit.SECONDS);
-        }
-
-        assertThat(retained(closeFuture) - before)
-            .as("Vert.x no longer leaks closed clients: remove the shared-client workaround of VertxHttpClientFactory and this test")
-            .isEqualTo(CLIENTS);
     }
 
     /**
@@ -340,7 +320,7 @@ class VertxClientCloseFutureRetentionTest {
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(
                 "CloseFuture.children is gone: Vert.x internals changed, this does not mean the leak is fixed. " +
-                    "Re-check how closed clients are tracked before touching the shared-client workaround.",
+                    "Re-check how closed clients are tracked before trusting this test.",
                 e
             );
         }
