@@ -194,6 +194,19 @@ class VertxRedisClientFactoryTest {
         }
 
         @Test
+        void shouldCreateSeparateClientsForDifferentSentinelPassword() {
+            var nodes = List.of(HostAndPort.builder().host("sentinel.local").port(26379).build());
+            var withPasswordB = RedisSentinelOptions.builder().masterId("mymaster").password("sentinel-b").nodes(nodes).build();
+            var withPasswordC = RedisSentinelOptions.builder().masterId("mymaster").password("sentinel-c").nodes(nodes).build();
+
+            Redis c1 = factory.acquire(RedisClientOptions.builder().password("data").sentinel(withPasswordB).build());
+            Redis c2 = factory.acquire(RedisClientOptions.builder().password("data").sentinel(withPasswordC).build());
+
+            assertThat(c1).isNotSameAs(c2);
+            assertThat(factory.sharedClientCount()).isEqualTo(2);
+        }
+
+        @Test
         void shouldCreateSeparateClientsForDifferentHost() {
             Redis c1 = factory.acquire(RedisClientOptions.builder().host("redis1.local").port(6379).build());
             Redis c2 = factory.acquire(RedisClientOptions.builder().host("redis2.local").port(6379).build());
