@@ -23,8 +23,7 @@ import io.gravitee.node.api.certificate.TrustStoreLoaderOptions;
 import io.gravitee.node.api.server.ServerOptions;
 import io.gravitee.node.vertx.server.http.VertxHttpServerOptions;
 import io.gravitee.node.vertx.server.tcp.VertxTcpServerOptions;
-import io.gravitee.node.vertx.ssl.NamedGroupsJdkSSLEngineOptions;
-import io.gravitee.node.vertx.ssl.NamedGroupsOpenSSLEngineOptions;
+import io.gravitee.node.vertx.ssl.SslEngineOptionsFactory;
 import io.vertx.core.http.ClientAuth;
 import io.vertx.core.net.*;
 import java.util.ArrayList;
@@ -326,13 +325,7 @@ public class VertxServerOptions implements ServerOptions {
 
     protected final void setupTcp(TCPSSLOptions options, KeyCertOptions keyCertOptions, TrustOptions trustOptions) {
         if (this.secured) {
-            if (namedGroups != null) {
-                options.setSslEngineOptions(
-                    openssl ? new NamedGroupsOpenSSLEngineOptions(namedGroups) : new NamedGroupsJdkSSLEngineOptions(namedGroups)
-                );
-            } else if (openssl) {
-                options.setSslEngineOptions(new OpenSSLEngineOptions());
-            }
+            options.setSslEngineOptions(SslEngineOptionsFactory.create(openssl, namedGroups));
 
             options.setSsl(secured);
 

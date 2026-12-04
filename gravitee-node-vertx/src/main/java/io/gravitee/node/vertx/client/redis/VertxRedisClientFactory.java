@@ -17,8 +17,10 @@ package io.gravitee.node.vertx.client.redis;
 
 import com.google.common.annotations.VisibleForTesting;
 import io.gravitee.node.vertx.client.ssl.KeyStore;
+import io.gravitee.node.vertx.client.ssl.SslOptions;
 import io.gravitee.node.vertx.client.ssl.TrustAllTrustOptions;
 import io.gravitee.node.vertx.client.ssl.TrustStore;
+import io.gravitee.node.vertx.ssl.SslEngineOptionsFactory;
 import io.gravitee.plugin.configurations.redis.HostAndPort;
 import io.gravitee.plugin.configurations.redis.RedisClientOptions;
 import io.gravitee.plugin.configurations.redis.RedisClusterOptions;
@@ -184,7 +186,10 @@ public class VertxRedisClientFactory {
             return;
         }
 
-        var sslOptions = SslOptionsMapper.INSTANCE.map(sourceSslOptions);
+        configureSsl(netClientOptions, SslOptionsMapper.INSTANCE.map(sourceSslOptions));
+    }
+
+    static void configureSsl(NetClientOptions netClientOptions, SslOptions sslOptions) {
         netClientOptions.setHostnameVerificationAlgorithm(sslOptions.effectiveHostnameVerificationAlgorithm());
 
         if (sslOptions.getTlsProtocols() != null && !sslOptions.getTlsProtocols().isEmpty()) {
@@ -199,9 +204,7 @@ public class VertxRedisClientFactory {
 
         netClientOptions.setUseAlpn(sslOptions.isAlpn());
 
-        if (sslOptions.isOpenSsl()) {
-            netClientOptions.setSslEngineOptions(new io.vertx.core.net.OpenSSLEngineOptions());
-        }
+        netClientOptions.setSslEngineOptions(SslEngineOptionsFactory.create(sslOptions.isOpenSsl(), sslOptions.getNamedGroups()));
 
         if (sslOptions.isTrustAll()) {
             TrustAllTrustOptions.applyTo(netClientOptions);
