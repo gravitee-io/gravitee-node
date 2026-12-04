@@ -21,8 +21,8 @@ import io.gravitee.node.vertx.client.ssl.SslOptions;
 import io.gravitee.node.vertx.client.ssl.TrustAllTrustOptions;
 import io.gravitee.node.vertx.client.ssl.TrustStore;
 import io.gravitee.node.vertx.proxy.VertxProxyOptionsUtils;
+import io.gravitee.node.vertx.ssl.SslEngineOptionsFactory;
 import io.vertx.core.http.WebSocketClientOptions;
-import io.vertx.core.net.OpenSSLEngineOptions;
 import io.vertx.core.net.ProxyOptions;
 import io.vertx.core.net.ProxyType;
 import io.vertx.rxjava3.core.Vertx;
@@ -117,13 +117,14 @@ public class VertxWebSocketClientFactory {
         if (VertxHttpClientFactory.isSecureProtocol(target.getProtocol())) {
             options.setSsl(true);
 
-            if (
-                Boolean.TRUE.equals(
-                    nodeConfiguration.getProperty(VertxHttpClientFactory.HTTP_SSL_OPENSSL_CONFIGURATION, Boolean.class, false)
+            options.setSslEngineOptions(
+                SslEngineOptionsFactory.create(
+                    Boolean.TRUE.equals(
+                        nodeConfiguration.getProperty(VertxHttpClientFactory.HTTP_SSL_OPENSSL_CONFIGURATION, Boolean.class, false)
+                    ),
+                    sslOptions == null ? null : sslOptions.getNamedGroups()
                 )
-            ) {
-                options.setSslEngineOptions(new OpenSSLEngineOptions());
-            }
+            );
 
             if (sslOptions != null) {
                 options.setVerifyHost(sslOptions.effectiveVerifyHost());

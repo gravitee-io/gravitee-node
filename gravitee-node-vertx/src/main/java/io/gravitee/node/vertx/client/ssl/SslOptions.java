@@ -40,6 +40,13 @@ public class SslOptions implements Serializable {
     private Set<String> tlsProtocols;
     private List<String> tlsCiphers;
 
+    /**
+     * TLS key exchange groups the client offers, in order of preference, e.g. {@code X25519MLKEM768}. They replace
+     * the JVM-wide {@code jdk.tls.namedGroups} for this client only; {@code null} keeps the JVM default. The JDK
+     * engine silently ignores the names it does not support; the OpenSSL engine fails the handshake on them.
+     */
+    private List<String> namedGroups;
+
     private TrustStore trustStore;
     private KeyStore keyStore;
 
