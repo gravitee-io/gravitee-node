@@ -13,25 +13,25 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package io.gravitee.node.vertx.server.ssl;
+package io.gravitee.node.vertx.ssl;
 
-import io.vertx.core.net.OpenSSLEngineOptions;
+import io.vertx.core.net.JdkSSLEngineOptions;
 import io.vertx.core.spi.tls.SslContextFactory;
 import java.util.List;
 
 /**
- * OpenSSL engine restricted to the given TLS key exchange groups. It extends {@link OpenSSLEngineOptions} so that
- * Vert.x keeps checking that OpenSSL and its ALPN support are available.
+ * JDK engine restricted to the given TLS key exchange groups. It extends {@link JdkSSLEngineOptions} so that Vert.x
+ * keeps checking ALPN support for it.
  */
-public class NamedGroupsOpenSSLEngineOptions extends OpenSSLEngineOptions {
+public class NamedGroupsJdkSSLEngineOptions extends JdkSSLEngineOptions {
 
     private final String[] namedGroups;
 
-    public NamedGroupsOpenSSLEngineOptions(List<String> namedGroups) {
+    public NamedGroupsJdkSSLEngineOptions(List<String> namedGroups) {
         this.namedGroups = NamedGroupsSslContextFactory.requireNamedGroups(namedGroups);
     }
 
-    private NamedGroupsOpenSSLEngineOptions(NamedGroupsOpenSSLEngineOptions other) {
+    private NamedGroupsJdkSSLEngineOptions(NamedGroupsJdkSSLEngineOptions other) {
         super(other);
         this.namedGroups = other.namedGroups;
     }
@@ -43,7 +43,7 @@ public class NamedGroupsOpenSSLEngineOptions extends OpenSSLEngineOptions {
 
     // Vert.x copies the server options, engine included: a copy that lost the groups would silently drop them.
     @Override
-    public NamedGroupsOpenSSLEngineOptions copy() {
-        return new NamedGroupsOpenSSLEngineOptions(this);
+    public NamedGroupsJdkSSLEngineOptions copy() {
+        return new NamedGroupsJdkSSLEngineOptions(this);
     }
 }
