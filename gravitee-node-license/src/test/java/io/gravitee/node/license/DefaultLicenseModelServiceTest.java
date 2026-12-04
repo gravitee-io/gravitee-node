@@ -87,6 +87,38 @@ class DefaultLicenseModelServiceTest {
     }
 
     @Test
+    void should_default_ai_gateway_free_limits() {
+        assertThat(getTier("ai-gateway-free").getAttributes()).containsOnly(
+            entry("gamma-users-max", 3),
+            entry("ai-gateway-requests-per-month-max", 100000),
+            entry("ai-gateways-max", 1),
+            entry("ai-gateway-keys-max", 10),
+            entry("ai-gateway-log-retention-days-max", 7)
+        );
+    }
+
+    @Test
+    void should_default_ai_gateway_team_limits_without_a_key_cap() {
+        assertThat(getTier("ai-gateway-team").getAttributes()).containsOnly(
+            entry("gamma-users-max", 10),
+            entry("ai-gateway-requests-per-month-max", 250000),
+            entry("ai-gateways-max", 3),
+            entry("ai-gateway-log-retention-days-max", 7)
+        );
+    }
+
+    @ParameterizedTest(name = "tier ''{0}'' should only default integer limits")
+    @ValueSource(strings = { "ai-gateway-free", "ai-gateway-team" })
+    void should_declare_every_ai_gateway_default_as_an_integer_limit(String tierName) {
+        LicenseModel model = cut.getLicenseModel();
+
+        assertThat(getTier(tierName).getAttributes().keySet()).allSatisfy(name -> {
+            assertThat(model.getAttributes().get(name).getType()).isEqualTo(LicenseAttribute.Type.INTEGER);
+            assertThat(model.getAttributes().get(name).isLimit()).isTrue();
+        });
+    }
+
+    @Test
     void should_declare_portals_max_as_an_integer_limit() {
         LicenseAttribute attribute = cut.getLicenseModel().getAttributes().get("apim-portals-max");
 
@@ -193,6 +225,8 @@ class DefaultLicenseModelServiceTest {
 
     private static Stream<Arguments> tiers() {
         return Stream.of(
+            arguments("ai-gateway-free", new String[] { "ai-gateway-free" }),
+            arguments("ai-gateway-team", new String[] { "ai-gateway-free", "ai-gateway-team" }),
             arguments("planet", new String[] { "enterprise-features", "enterprise-legacy-upgrade", "enterprise-identity-provider" }),
             arguments(
                 "galaxy",
@@ -397,7 +431,40 @@ class DefaultLicenseModelServiceTest {
                 }
             ),
             arguments("edge-management", new String[] { "gamma-edge-module", "gamma-edge-reactor" }),
-            arguments("gravitee-cloud", new String[] { "cache-cloud-redis" })
+            arguments("gravitee-cloud", new String[] { "cache-cloud-redis" }),
+            arguments(
+                "ai-gateway-free",
+                new String[] {
+                    "gamma-ai-gateway-module",
+                    "gamma-ai-gateway-reactor",
+                    "gamma-ai-gateway-policy",
+                    "apim-llm-proxy-reactor",
+                    "apim-policy-cost-ratelimit",
+                    "apim-policy-token-ratelimit",
+                    "apim-ai-policy-routing",
+                    "apim-ai-policy-token-compression",
+                    "gamma-aim-guardrails",
+                    "gamma-aim-guardrails-policy-llm-rule",
+                    "gamma-aim-guardrails-policy-llm-pii-regex",
+                    "gamma-aim-guardrails-policy-llm-decision-binary",
+                    "gamma-aim-guardrails-policy-llm-decision-scoring",
+                    "gamma-aim-guardrails-resource-decision-model-remote",
+                    "gamma-aim-guardrails-policy-llm-pii-redaction",
+                    "gamma-aim-guardrails-resource-token-classification-remote",
+                    "gamma-aim-guardrails-policy-llm-http-evaluator",
+                    "apim-ai-resource-model-token-classification",
+                }
+            ),
+            arguments(
+                "ai-gateway-team",
+                new String[] {
+                    "gamma-ai-gateway-private-models",
+                    "apim-openid-connect-sso",
+                    "apim-mcp-proxy-reactor",
+                    "gamma-aim-entrypoint-mcp-studio",
+                    "gamma-aim-endpoint-tools-mcp",
+                }
+            )
         );
     }
 
