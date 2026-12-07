@@ -1,3 +1,10 @@
+## [9.23.2](https://github.com/gravitee-io/gravitee-node/compare/9.23.1...9.23.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **redis:** authenticate Sentinel and data nodes with their own passwords ([d05d79f](https://github.com/gravitee-io/gravitee-node/commit/d05d79f77ee98efd830981b563632707212b199c))
+
 ## [9.23.1](https://github.com/gravitee-io/gravitee-node/compare/9.23.0...9.23.1) (2026-12-01)
 
 
