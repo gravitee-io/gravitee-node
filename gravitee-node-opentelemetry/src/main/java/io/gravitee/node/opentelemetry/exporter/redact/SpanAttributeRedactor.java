@@ -85,9 +85,9 @@ final class SpanAttributeRedactor {
         AttributesBuilder builder = Attributes.builder();
         for (var entry : map.entrySet()) {
             String strValue = valueAsString(entry.getValue());
-            CompiledRedactionRule rule = findRule(entry.getKey().getKey(), strValue);
-            if (rule != null) {
-                builder.put(AttributeKey.stringKey(entry.getKey().getKey()), rule.applyRedaction(strValue));
+            String redacted = applyRules(entry.getKey().getKey(), strValue);
+            if (redacted != null) {
+                builder.put(AttributeKey.stringKey(entry.getKey().getKey()), redacted);
             } else {
                 putRaw(builder, entry.getKey(), entry.getValue());
             }
@@ -107,6 +107,25 @@ final class SpanAttributeRedactor {
             }
         }
         return null;
+    }
+
+    /**
+     * Applies every matching rule in order, so that several rules can each mask their own part of a value.
+     * A rule masking the whole value ends the chain. Returns {@code null} when no rule matched.
+     */
+    private String applyRules(String attributeKey, String attributeValue) {
+        String current = attributeValue;
+        boolean matched = false;
+        for (CompiledRedactionRule rule : rules) {
+            if (rule.shouldRedact(attributeKey, current)) {
+                current = rule.applyRedaction(current);
+                matched = true;
+                if (!rule.redactsGroupOnly()) {
+                    break;
+                }
+            }
+        }
+        return matched ? current : null;
     }
 
     private static String valueAsString(Object value) {
