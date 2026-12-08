@@ -19,16 +19,32 @@ import io.gravitee.node.api.opentelemetry.redaction.FullMaskingStrategy;
 import io.gravitee.node.api.opentelemetry.redaction.MaskingStrategy;
 import io.gravitee.node.api.opentelemetry.redaction.PartialMaskingStrategy;
 import io.gravitee.node.api.opentelemetry.redaction.RedactionRule;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
+import lombok.CustomLog;
 
+@CustomLog
 final class CompiledRedactionRule {
 
     private static final String REGEX_PREFIX = "regex:";
     private static final Pattern GLOB_WILDCARD = Pattern.compile("\\*\\*|\\*");
+    /**
+     * Named group of a value pattern that restricts the masking to the text it captures, e.g. a credential inside a URL.
+     * A named group, not any group: an existing pattern may already use an unnamed group for an alternative.
+     */
+    static final String REDACT_GROUP = "redact";
+    /**
+     * A closing parenthesis followed by a repeating quantifier, possibly with empty quotes in between. Read from the raw
+     * pattern on purpose: telling which group the parenthesis closes would require parsing the whole regex syntax.
+     */
+    private static final Pattern REPEATED_GROUP = Pattern.compile("\\)(?:\\\\[QE])*[+*{]");
+    /** An inline flag enabling comments mode, where whitespace and comments may separate a group from its quantifier. */
+    private static final Pattern COMMENTS_FLAG = Pattern.compile("\\(\\?[a-zA-Z-]*x");
 
     private final Pattern keyPattern;
     private final Pattern valuePattern;
+    private final boolean redactsGroupOnly;
     private final MaskingStrategy maskingStrategy;
     private final String effectiveFullMaskReplacement;
 
@@ -70,6 +86,29 @@ final class CompiledRedactionRule {
         } else {
             this.valuePattern = null;
         }
+        this.redactsGroupOnly = canRedactGroupOnly(rule);
+    }
+
+    /**
+     * Masking only the redact group is safe when the group cannot be repeated: Java keeps only the last capture of a
+     * repeated group, the earlier ones would stay in clear. When in doubt the whole value is masked, which never leaks.
+     */
+    private boolean canRedactGroupOnly(RedactionRule rule) {
+        if (valuePattern == null || !valuePattern.namedGroups().containsKey(REDACT_GROUP)) {
+            return false;
+        }
+        String regex = valuePattern.pattern();
+        if (REPEATED_GROUP.matcher(regex).find() || COMMENTS_FLAG.matcher(regex).find()) {
+            log.warn(
+                "Redaction rule for key '{}' masks the whole value: value pattern '{}' repeats a group or enables comments mode, " +
+                    "so the text captured by '{}' cannot be masked alone safely",
+                rule.attributeNamePattern(),
+                rule.valuePattern(),
+                REDACT_GROUP
+            );
+            return false;
+        }
+        return true;
     }
 
     private static boolean isShortName(String s) {
@@ -89,7 +128,38 @@ final class CompiledRedactionRule {
         return valuePattern.matcher(attributeValue).find();
     }
 
+    boolean redactsGroupOnly() {
+        return redactsGroupOnly;
+    }
+
     String applyRedaction(String value) {
+        if (redactsGroupOnly && value != null) {
+            return maskRedactGroups(value);
+        }
+        return mask(value);
+    }
+
+    private String maskRedactGroups(String value) {
+        Matcher matcher = valuePattern.matcher(value);
+        var redacted = new StringBuilder(value.length());
+        int last = 0;
+        while (matcher.find()) {
+            int start = matcher.start(REDACT_GROUP);
+            // Nothing to hide in an empty capture, or in an empty match where the group does not take part
+            boolean nothingToMask = start < 0 ? matcher.end() == matcher.start() : matcher.end(REDACT_GROUP) == start;
+            if (!nothingToMask) {
+                // Without the group, or with overlapping captures (e.g. in a lookahead), the kept text cannot be told apart
+                if (start < 0 || start < last) {
+                    return mask(value);
+                }
+                redacted.append(value, last, start).append(mask(matcher.group(REDACT_GROUP)));
+                last = matcher.end(REDACT_GROUP);
+            }
+        }
+        return redacted.append(value, last, value.length()).toString();
+    }
+
+    private String mask(String value) {
         return switch (maskingStrategy) {
             case FullMaskingStrategy full -> effectiveFullMaskReplacement;
             case PartialMaskingStrategy partial -> {
