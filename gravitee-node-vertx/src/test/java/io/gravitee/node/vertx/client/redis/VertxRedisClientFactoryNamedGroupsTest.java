@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.gravitee.node.vertx.client.ssl.SslOptions;
-import io.gravitee.node.vertx.ssl.NamedGroupsJdkSSLEngineOptions;
+import io.gravitee.node.vertx.ssl.GraviteeJdkSSLEngineOptions;
 import io.netty.handler.ssl.OpenSsl;
 import io.vertx.core.net.NetClientOptions;
 import io.vertx.core.net.NetServerOptions;
@@ -61,7 +61,7 @@ class VertxRedisClientFactoryNamedGroupsTest {
                     .setKeyCertOptions(
                         new PemKeyCertOptions().setCertPath(sslFile("server-localhost.crt")).setKeyPath(sslFile("server-localhost.key"))
                     )
-                    .setSslEngineOptions(new NamedGroupsJdkSSLEngineOptions(List.of("x25519")))
+                    .setSslEngineOptions(new GraviteeJdkSSLEngineOptions(List.of("x25519")))
                     .setEnabledSecureTransportProtocols(Set.of("TLSv1.3"))
             )
             .connectHandler(socket -> socket.write("ok"))

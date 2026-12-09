@@ -15,25 +15,21 @@
  */
 package io.gravitee.node.vertx.ssl;
 
-import io.vertx.core.net.OpenSSLEngineOptions;
 import io.vertx.core.net.SSLEngineOptions;
 import java.util.List;
 
 /**
- * Picks the Vert.x TLS engine of a server or a client from its OpenSSL flag and its key exchange groups.
+ * Picks the Vert.x TLS engine of a server or a client from its OpenSSL flag and its key exchange groups. Both engines
+ * record the key exchange of each handshake on its session, see {@link TlsHandshakeInfo}.
  */
 public final class SslEngineOptionsFactory {
 
     private SslEngineOptionsFactory() {}
 
     /**
-     * @param namedGroups the TLS key exchange groups to restrict the engine to, {@code null} for the JVM default.
-     * @return the engine options, or {@code null} for the Vert.x default: the JDK engine with the JVM groups.
+     * @param namedGroups the TLS key exchange groups to restrict the engine to, {@code null} for the engine default.
      */
     public static SSLEngineOptions create(boolean openssl, List<String> namedGroups) {
-        if (namedGroups != null) {
-            return openssl ? new NamedGroupsOpenSSLEngineOptions(namedGroups) : new NamedGroupsJdkSSLEngineOptions(namedGroups);
-        }
-        return openssl ? new OpenSSLEngineOptions() : null;
+        return openssl ? new GraviteeOpenSSLEngineOptions(namedGroups) : new GraviteeJdkSSLEngineOptions(namedGroups);
     }
 }
