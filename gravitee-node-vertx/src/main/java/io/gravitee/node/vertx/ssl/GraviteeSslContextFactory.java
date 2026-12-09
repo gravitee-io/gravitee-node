@@ -16,36 +16,41 @@
 package io.gravitee.node.vertx.ssl;
 
 import io.netty.handler.ssl.ClientAuth;
-import io.netty.handler.ssl.DelegatingSslContext;
 import io.netty.handler.ssl.SslContext;
 import io.vertx.core.spi.tls.SslContextFactory;
 import java.util.List;
 import java.util.Set;
 import javax.net.ssl.KeyManagerFactory;
-import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.TrustManagerFactory;
 
 /**
- * Sets the TLS key exchange groups on every engine of the contexts built by the Vert.x factory it decorates. Both
- * the JDK and the OpenSSL engines read them from {@link SSLParameters#getNamedGroups()}.
+ * Decorates the contexts built by the Vert.x factory: their handlers record the key exchange of each handshake, and
+ * their engines are restricted to the given TLS key exchange groups when there are some. Both the JDK and the OpenSSL
+ * engines read the groups from {@link SSLParameters#getNamedGroups()}.
  * <p>
  * Every setter is forwarded: one that Vert.x adds to {@link SslContextFactory} in a later version is not, until it
  * is forwarded here too.
  */
-final class NamedGroupsSslContextFactory implements SslContextFactory {
+final class GraviteeSslContextFactory implements SslContextFactory {
 
     private final SslContextFactory delegate;
     private final String[] namedGroups;
 
-    NamedGroupsSslContextFactory(SslContextFactory delegate, String[] namedGroups) {
+    GraviteeSslContextFactory(SslContextFactory delegate, String[] namedGroups) {
         this.delegate = delegate;
         this.namedGroups = namedGroups;
     }
 
-    static String[] requireNamedGroups(List<String> namedGroups) {
-        if (namedGroups == null || namedGroups.isEmpty()) {
+    /**
+     * @return the groups, {@code null} to keep the engine default
+     */
+    static String[] toNamedGroups(List<String> namedGroups) {
+        if (namedGroups == null) {
+            return null;
+        }
+        if (namedGroups.isEmpty()) {
             throw new IllegalArgumentException("ssl.namedGroups must list at least one TLS key exchange group");
         }
         return namedGroups.toArray(String[]::new);
@@ -101,13 +106,6 @@ final class NamedGroupsSslContextFactory implements SslContextFactory {
 
     @Override
     public SslContext create() throws SSLException {
-        return new DelegatingSslContext(delegate.create()) {
-            @Override
-            protected void initEngine(SSLEngine engine) {
-                final SSLParameters parameters = engine.getSSLParameters();
-                parameters.setNamedGroups(namedGroups);
-                engine.setSSLParameters(parameters);
-            }
-        };
+        return new HandshakeCapturingSslContext(delegate.create(), namedGroups);
     }
 }

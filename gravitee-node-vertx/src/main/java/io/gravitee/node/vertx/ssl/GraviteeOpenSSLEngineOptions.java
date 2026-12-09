@@ -15,35 +15,39 @@
  */
 package io.gravitee.node.vertx.ssl;
 
-import io.vertx.core.net.JdkSSLEngineOptions;
+import io.vertx.core.net.OpenSSLEngineOptions;
 import io.vertx.core.spi.tls.SslContextFactory;
 import java.util.List;
 
 /**
- * JDK engine restricted to the given TLS key exchange groups. It extends {@link JdkSSLEngineOptions} so that Vert.x
- * keeps checking ALPN support for it.
+ * OpenSSL engine that records the key exchange of every handshake (see {@link TlsHandshakeInfo}), optionally
+ * restricted to the given TLS key exchange groups. It extends {@link OpenSSLEngineOptions} so that Vert.x keeps
+ * checking that OpenSSL is available for it.
  */
-public class NamedGroupsJdkSSLEngineOptions extends JdkSSLEngineOptions {
+public class GraviteeOpenSSLEngineOptions extends OpenSSLEngineOptions {
 
     private final String[] namedGroups;
 
-    public NamedGroupsJdkSSLEngineOptions(List<String> namedGroups) {
-        this.namedGroups = NamedGroupsSslContextFactory.requireNamedGroups(namedGroups);
+    /**
+     * @param namedGroups the TLS key exchange groups to restrict the engine to, {@code null} for the OpenSSL default
+     */
+    public GraviteeOpenSSLEngineOptions(List<String> namedGroups) {
+        this.namedGroups = GraviteeSslContextFactory.toNamedGroups(namedGroups);
     }
 
-    private NamedGroupsJdkSSLEngineOptions(NamedGroupsJdkSSLEngineOptions other) {
+    private GraviteeOpenSSLEngineOptions(GraviteeOpenSSLEngineOptions other) {
         super(other);
         this.namedGroups = other.namedGroups;
     }
 
     @Override
     public SslContextFactory sslContextFactory() {
-        return new NamedGroupsSslContextFactory(super.sslContextFactory(), namedGroups);
+        return new GraviteeSslContextFactory(super.sslContextFactory(), namedGroups);
     }
 
     // Vert.x copies the server options, engine included: a copy that lost the groups would silently drop them.
     @Override
-    public NamedGroupsJdkSSLEngineOptions copy() {
-        return new NamedGroupsJdkSSLEngineOptions(this);
+    public GraviteeOpenSSLEngineOptions copy() {
+        return new GraviteeOpenSSLEngineOptions(this);
     }
 }
