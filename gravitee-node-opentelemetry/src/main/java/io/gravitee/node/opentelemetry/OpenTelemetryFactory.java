@@ -40,6 +40,7 @@ import io.opentelemetry.sdk.logs.export.BatchLogRecordProcessor;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 import io.opentelemetry.semconv.ResourceAttributes;
@@ -47,6 +48,8 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.UnaryOperator;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 
@@ -116,6 +119,41 @@ public class OpenTelemetryFactory implements TracerFactory, LoggerFactory {
         final Map<String, String> additionalResourceAttributes,
         final RedactionConfig redactionConfig
     ) {
+        return createTracer(
+            serviceInstanceId,
+            serviceName,
+            serviceNamespace,
+            serviceVersion,
+            instrumenterTracerFactories,
+            additionalResourceAttributes,
+            redactionConfig,
+            UnaryOperator.identity()
+        );
+    }
+
+    /**
+     * Same as {@link #createTracer(String, String, String, String, List, Map, RedactionConfig)}, with a hook on the span
+     * processor that exports the spans of this tracer.
+     *
+     * @param exportProcessorDecorator receives the export processor (a {@link BatchSpanProcessor} on the, possibly
+     *     redacting, span exporter) and returns the processor registered on the tracer provider in its place. The returned
+     *     processor owns the export processor: it must forward the spans to export and propagate
+     *     {@link SpanProcessor#forceFlush()} and {@link SpanProcessor#shutdown()} to it. It receives the spans before
+     *     redaction, which only happens in the exporter of the export processor: it must not log them, keep them beyond
+     *     the export decision or send them anywhere but the export processor. Not called when traces are disabled: the
+     *     method then returns a no-op tracer.
+     */
+    public Tracer createTracer(
+        final String serviceInstanceId,
+        final String serviceName,
+        final String serviceNamespace,
+        final String serviceVersion,
+        final List<InstrumenterTracerFactory> instrumenterTracerFactories,
+        final Map<String, String> additionalResourceAttributes,
+        final RedactionConfig redactionConfig,
+        final UnaryOperator<SpanProcessor> exportProcessorDecorator
+    ) {
+        Objects.requireNonNull(exportProcessorDecorator, "exportProcessorDecorator must not be null");
         if (configuration.isTracesEnabled()) {
             Resource resource = createResource(
                 serviceInstanceId,
@@ -143,10 +181,19 @@ public class OpenTelemetryFactory implements TracerFactory, LoggerFactory {
                 exporter = redactExporter;
             }
 
-            SdkTracerProvider tracerProvider = SdkTracerProvider.builder()
-                .addSpanProcessor(BatchSpanProcessor.builder(exporter).build())
-                .setResource(resource)
-                .build();
+            BatchSpanProcessor batchProcessor = BatchSpanProcessor.builder(exporter).build();
+            SpanProcessor exportProcessor;
+            try {
+                exportProcessor = Objects.requireNonNull(
+                    exportProcessorDecorator.apply(batchProcessor),
+                    "exportProcessorDecorator must not return null"
+                );
+            } catch (RuntimeException | Error e) {
+                // Not registered on a tracer provider yet: nothing else would ever stop its worker thread
+                batchProcessor.shutdown();
+                throw e;
+            }
+            SdkTracerProvider tracerProvider = SdkTracerProvider.builder().addSpanProcessor(exportProcessor).setResource(resource).build();
 
             final OpenTelemetrySdkBuilder builder = OpenTelemetrySdk.builder().setPropagators(
                 ContextPropagators.create(
