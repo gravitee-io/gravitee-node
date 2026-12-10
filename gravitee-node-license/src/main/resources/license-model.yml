@@ -180,6 +180,11 @@ packs:
             - apim-native-kafka-policy-data-contract # policy: gravitee-policy-data-contract
             - apim-native-policy-ip-filtering # policy: gravitee-policy-native-ip-filtering
 
+    native-mqtt:
+        features:
+            - apim-native-mqtt-reactor # reactor: gravitee-reactor-native-mqtt (with its native-mqtt entrypoint and endpoint)
+            - apim-native-policy-ip-filtering # policy: gravitee-policy-native-ip-filtering
+
     agent-mesh:
         features:
             - apim-ai-resource-model-token-classification # resource: gravitee-resource-ai-model-token-classification
