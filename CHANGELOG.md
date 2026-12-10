@@ -1,3 +1,31 @@
+# [10.0.0-alpha.1](https://github.com/gravitee-io/gravitee-node/compare/9.23.2...10.0.0-alpha.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **monitoring:** use JSpecify annotations instead of the removed Micrometer ones ([c2ddcf9](https://github.com/gravitee-io/gravitee-node/commit/c2ddcf98d21a8955e27852fc953fdc2fe95e9f7c))
+* **opentelemetry:** implement the Vert.x 5.2 HttpRequest SPI ([b733b9b](https://github.com/gravitee-io/gravitee-node/commit/b733b9bc679101ca0024fba8f7767e706cdfd9e0))
+* **vertx:** create plain clients again now that Vert.x 5.2 releases closed ones ([dd5b202](https://github.com/gravitee-io/gravitee-node/commit/dd5b202bf225f1e76ca006e44c8afc28c67f539c))
+* **vertx:** drop the metrics settings removed in Vert.x 5.2 ([753b665](https://github.com/gravitee-io/gravitee-node/commit/753b6654f28a3621ee8c143796eaffefb0d09576))
+* **vertx:** follow the Vert.x 5.2 TLS internals in SynchronousTlsInstaller ([b7d4a27](https://github.com/gravitee-io/gravitee-node/commit/b7d4a275b4177efd1f5083928fe2c273bc3e76aa))
+* **vertx:** keep the HTTP/2 protocol default windows on Vert.x 5.2 ([e6687e1](https://github.com/gravitee-io/gravitee-node/commit/e6687e1dae349829dc04343a3d048df3b31e55d9))
+
+
+### Features
+
+* **deps:** upgrade gravitee-bom to 10.0.0 ([2b938e7](https://github.com/gravitee-io/gravitee-node/commit/2b938e76a82d8ed3a533d42231888f3678b98964))
+
+
+### BREAKING CHANGES
+
+* **vertx:** services.metrics.prometheus.naming.version 3.10 is ignored, Vert.x 5.2 no longer
+provides the Vert.x 3 metric names.
+
+https://gravitee.atlassian.net/browse/APIM-15551
+* **deps:** gravitee-bom 10 brings Vert.x 5.2, Spring 7.1 and Spring Security 7.2.
+
+https://gravitee.atlassian.net/browse/APIM-15551
+
 ## [9.23.2](https://github.com/gravitee-io/gravitee-node/compare/9.23.1...9.23.2) (2026-12-07)
 
 
