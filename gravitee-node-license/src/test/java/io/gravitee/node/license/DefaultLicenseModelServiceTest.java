@@ -63,6 +63,8 @@ class DefaultLicenseModelServiceTest {
         "am-idp-saml",
     };
 
+    private static final String[] NATIVE_MQTT_FEATURES = { "apim-native-mqtt-reactor", "apim-native-policy-ip-filtering" };
+
     @ParameterizedTest(name = "tier ''{0}'' should contain expected packs")
     @MethodSource("tiers")
     void should_contain_expected_tier_packs(String tierName, String[] expectedPacks) {
@@ -79,6 +81,13 @@ class DefaultLicenseModelServiceTest {
 
         assertThat(pack).isNotNull();
         assertThat(pack.getFeatures()).containsExactlyInAnyOrder(expectedFeatures);
+    }
+
+    // Like native-kafka, the MQTT pack is sold as an add-on: no tier grants it.
+    @ParameterizedTest(name = "pack ''{0}'' should be in no tier")
+    @ValueSource(strings = { "native-mqtt" })
+    void should_keep_add_on_pack_out_of_every_tier(String packName) {
+        assertThat(cut.getLicenseModel().getTiers()).allSatisfy((tierName, tier) -> assertThat(tier.getPacks()).doesNotContain(packName));
     }
 
     @Test
@@ -430,6 +439,7 @@ class DefaultLicenseModelServiceTest {
                     "gamma-esm-module",
                 }
             ),
+            arguments("native-mqtt", NATIVE_MQTT_FEATURES),
             arguments("edge-management", new String[] { "gamma-edge-module", "gamma-edge-reactor" }),
             arguments("gravitee-cloud", new String[] { "cache-cloud-redis" }),
             arguments(
