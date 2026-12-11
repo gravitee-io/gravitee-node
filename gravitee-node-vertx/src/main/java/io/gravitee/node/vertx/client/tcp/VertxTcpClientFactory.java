@@ -6,8 +6,8 @@ import io.gravitee.node.vertx.client.ssl.SslOptions;
 import io.gravitee.node.vertx.client.ssl.TrustAllTrustOptions;
 import io.gravitee.node.vertx.client.ssl.TrustStore;
 import io.gravitee.node.vertx.proxy.VertxProxyOptionsUtils;
+import io.gravitee.node.vertx.ssl.SslEngineOptionsFactory;
 import io.vertx.core.net.NetClientOptions;
-import io.vertx.core.net.OpenSSLEngineOptions;
 import io.vertx.core.net.ProxyOptions;
 import io.vertx.core.net.ProxyType;
 import io.vertx.rxjava3.core.Vertx;
@@ -115,9 +115,7 @@ public class VertxTcpClientFactory {
 
     public static void configureSslClientOption(NetClientOptions clientOptions, SslOptions sslOptions)
         throws KeyStore.KeyStoreCertOptionsException, TrustStore.TrustOptionsException {
-        if (sslOptions.isOpenSsl()) {
-            clientOptions.setSslEngineOptions(new OpenSSLEngineOptions());
-        }
+        clientOptions.setSslEngineOptions(SslEngineOptionsFactory.create(sslOptions.isOpenSsl(), sslOptions.getNamedGroups()));
 
         String hostnameVerificationAlgorithm = sslOptions.getHostnameVerificationAlgorithm();
         if (sslOptions.isTrustAll() || hostnameVerificationAlgorithm == null || "NONE".equalsIgnoreCase(hostnameVerificationAlgorithm)) {
