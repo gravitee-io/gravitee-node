@@ -24,11 +24,14 @@ import io.gravitee.node.api.opentelemetry.redaction.RedactionConfig;
 import io.gravitee.node.api.opentelemetry.redaction.RedactionRule;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.sdk.trace.data.EventData;
 import java.util.List;
 import org.junit.jupiter.api.DisplayNameGeneration;
 import org.junit.jupiter.api.DisplayNameGenerator;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 @DisplayNameGeneration(DisplayNameGenerator.ReplaceUnderscores.class)
 class SpanAttributeRedactorTest {
@@ -590,6 +593,306 @@ class SpanAttributeRedactorTest {
             var attrs = Attributes.of(AttributeKey.stringKey("enduser.id"), "Alice");
 
             assertThat(redactor.redact(attrs).get(AttributeKey.stringKey("enduser.id"))).isEqualTo(RedactionRule.DEFAULT_REPLACEMENT);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Contract: a value pattern with a "redact" named group masks only that group
+    // -------------------------------------------------------------------------
+
+    @Nested
+    class ValuePatternRedactGroup {
+
+        private static final AttributeKey<String> URL = AttributeKey.stringKey("url.full");
+        private static final String API_KEY_PARAMETER = "[?&]api-key=(?<redact>[^&#]*)";
+
+        @ParameterizedTest
+        @CsvSource(
+            delimiter = '|',
+            value = {
+                "/orders/42?api-key=fake-key&status=open|/orders/42?api-key=[REDACTED]&status=open",
+                "/orders?api-key=first-key&api-key=second-key|/orders?api-key=[REDACTED]&api-key=[REDACTED]",
+                "/orders?api-key=&status=open|/orders?api-key=[REDACTED]&status=open",
+            }
+        )
+        void masks_only_the_redact_group_of_the_value(String value, String expected) {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("url.full", MaskingStrategy.DEFAULT, API_KEY_PARAMETER)))
+            );
+            var attrs = Attributes.of(URL, value);
+
+            // When
+            var result = redactor.redact(attrs);
+
+            // Then
+            assertThat(result.get(URL)).isEqualTo(expected);
+        }
+
+        @Test
+        void applies_the_config_default_replacement_to_the_redact_group() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("url.full", MaskingStrategy.DEFAULT, API_KEY_PARAMETER)), "***")
+            );
+            var attrs = Attributes.of(URL, "/orders?api-key=fake-key");
+
+            // When
+            var result = redactor.redact(attrs);
+
+            // Then
+            assertThat(result.get(URL)).isEqualTo("/orders?api-key=***");
+        }
+
+        @Test
+        void applies_a_partial_mask_to_the_redact_group() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("url.full", MaskingStrategy.partialMask(0, 4), API_KEY_PARAMETER)))
+            );
+            var attrs = Attributes.of(URL, "/orders?api-key=fake-key-1234&status=open");
+
+            // When
+            var result = redactor.redact(attrs);
+
+            // Then
+            assertThat(result.get(URL)).isEqualTo("/orders?api-key=*********1234&status=open");
+        }
+
+        @Test
+        void leaves_the_value_unchanged_when_the_pattern_does_not_match() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("url.full", MaskingStrategy.DEFAULT, API_KEY_PARAMETER)))
+            );
+            var attrs = Attributes.of(URL, "/orders?status=open");
+
+            // When
+            var result = redactor.redact(attrs);
+
+            // Then
+            assertThat(result).isSameAs(attrs);
+        }
+
+        @Test
+        void masks_the_whole_value_when_the_pattern_has_only_unnamed_groups() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("enduser.token", MaskingStrategy.DEFAULT, "(Bearer|Basic) ")))
+            );
+            var attrs = Attributes.of(AttributeKey.stringKey("enduser.token"), "Bearer fake-token");
+
+            // When
+            var result = redactor.redact(attrs);
+
+            // Then
+            assertThat(result.get(AttributeKey.stringKey("enduser.token"))).isEqualTo(RedactionRule.DEFAULT_REPLACEMENT);
+        }
+
+        @Test
+        void applies_every_matching_rule_on_the_same_attribute() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(
+                    List.of(
+                        new RedactionRule("url.full", MaskingStrategy.DEFAULT, API_KEY_PARAMETER),
+                        new RedactionRule("url.full", MaskingStrategy.DEFAULT, "[?&]access_token=(?<redact>[^&#]*)")
+                    )
+                )
+            );
+            var attrs = Attributes.of(URL, "/x?api-key=a&access_token=b&s=1");
+
+            // When
+            var result = redactor.redact(attrs);
+
+            // Then
+            assertThat(result.get(URL)).isEqualTo("/x?api-key=[REDACTED]&access_token=[REDACTED]&s=1");
+        }
+
+        @Test
+        void stops_at_a_rule_masking_the_whole_value() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(
+                    List.of(
+                        new RedactionRule("url.full", MaskingStrategy.DEFAULT, API_KEY_PARAMETER),
+                        new RedactionRule("url.full", MaskingStrategy.DEFAULT, "orders")
+                    )
+                )
+            );
+            var attrs = Attributes.of(URL, "/orders?api-key=a");
+
+            // When
+            var result = redactor.redact(attrs);
+
+            // Then
+            assertThat(result.get(URL)).isEqualTo("[REDACTED]");
+        }
+
+        @Test
+        void masks_the_whole_value_when_the_pattern_matches_without_the_redact_group() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(
+                    List.of(new RedactionRule("authorization", MaskingStrategy.DEFAULT, "token=(?<redact>\\w+)|Bearer \\S+"))
+                )
+            );
+            var attrs = Attributes.of(AttributeKey.stringKey("authorization"), "Bearer xyz");
+
+            // When
+            var result = redactor.redact(attrs);
+
+            // Then
+            assertThat(result.get(AttributeKey.stringKey("authorization"))).isEqualTo("[REDACTED]");
+        }
+
+        @Test
+        void leaves_an_empty_redact_group_empty_with_partial_masking() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("url.full", new PartialMaskingStrategy(1, 1, "*"), API_KEY_PARAMETER)))
+            );
+            var attrs = Attributes.of(URL, "/orders?api-key=&status=open");
+
+            // When
+            var result = redactor.redact(attrs);
+
+            // Then
+            assertThat(result.get(URL)).isEqualTo("/orders?api-key=&status=open");
+        }
+
+        @Test
+        void masks_only_the_redact_group_of_an_event_attribute() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("url.full", MaskingStrategy.DEFAULT, API_KEY_PARAMETER)))
+            );
+            var events = List.of(EventData.create(1L, "request-received", Attributes.of(URL, "/orders?api-key=fake-key&status=open"), 1));
+
+            // When
+            var result = redactor.redactEvents(events);
+
+            // Then
+            assertThat(result.get(0).getAttributes().get(URL)).isEqualTo("/orders?api-key=[REDACTED]&status=open");
+        }
+
+        @Test
+        void masks_only_the_redact_group_of_a_non_string_attribute_and_writes_it_back_as_string() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("user.id", MaskingStrategy.DEFAULT, "^(?<redact>\\d{2})")))
+            );
+            var attrs = Attributes.of(AttributeKey.longKey("user.id"), 4242L);
+
+            // When
+            var result = redactor.redact(attrs);
+
+            // Then
+            assertThat(result.get(AttributeKey.stringKey("user.id"))).isEqualTo("[REDACTED]42");
+            assertThat(result.get(AttributeKey.longKey("user.id"))).isNull();
+        }
+
+        @Test
+        void masks_the_whole_value_when_redact_groups_overlap() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("user.name", MaskingStrategy.DEFAULT, "(?=(?<redact>\\w+))")))
+            );
+            var attrs = Attributes.of(AttributeKey.stringKey("user.name"), "abc");
+
+            // When
+            var result = redactor.redact(attrs);
+
+            // Then
+            assertThat(result.get(AttributeKey.stringKey("user.name"))).isEqualTo("[REDACTED]");
+        }
+
+        @ParameterizedTest
+        @CsvSource(
+            delimiter = '|',
+            value = {
+                "(?<redact>\\d*)|empty value",
+                "api-key=(?<redact>[^&#]*)+|repeated",
+                "(?:[?&]api-key=(?<redact>[^&#]*))+|repeated",
+                "(?:key=(?<redact>\\w+)&?){1,3}|repeated",
+            }
+        )
+        void rejects_a_pattern_whose_redact_group_would_leak_or_mask_everywhere(String valuePattern, String message) {
+            // Given
+            var config = new RedactionConfig(List.of(new RedactionRule("url.full", MaskingStrategy.DEFAULT, valuePattern)));
+
+            // When / Then
+            assertThatThrownBy(() -> new SpanAttributeRedactor(config))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(message);
+        }
+
+        @Test
+        void accepts_quantifiers_that_do_not_repeat_the_redact_group() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(
+                    List.of(new RedactionRule("url.full", MaskingStrategy.DEFAULT, "(?:[?&]|%26)?api-key=(?<redact>\\w+?)(?:&|$)"))
+                )
+            );
+
+            // When
+            var result = redactor.redact(Attributes.of(URL, "/x?api-key=a&s=1"));
+
+            // Then
+            assertThat(result.get(URL)).isEqualTo("/x?api-key=[REDACTED]&s=1");
+        }
+
+        @Test
+        void ignores_quantifier_characters_in_escapes_and_character_classes() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("url.full", MaskingStrategy.DEFAULT, "[(+*]key\\)\\+=(?<redact>\\w+)")))
+            );
+
+            // When
+            var result = redactor.redact(Attributes.of(URL, "/x?+key)+=abc"));
+
+            // Then
+            assertThat(result.get(URL)).isEqualTo("/x?+key)+=[REDACTED]");
+        }
+
+        @Test
+        void a_whole_value_rule_placed_before_a_group_rule_masks_the_whole_value() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(
+                    List.of(
+                        new RedactionRule("url.full", MaskingStrategy.DEFAULT, "orders"),
+                        new RedactionRule("url.full", MaskingStrategy.DEFAULT, API_KEY_PARAMETER)
+                    )
+                )
+            );
+
+            // When
+            var result = redactor.redact(Attributes.of(URL, "/orders?api-key=a"));
+
+            // Then
+            assertThat(result.get(URL)).isEqualTo("[REDACTED]");
+        }
+
+        @Test
+        void a_key_only_rule_placed_after_a_group_rule_masks_the_whole_value() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(
+                    List.of(
+                        new RedactionRule("url.full", MaskingStrategy.DEFAULT, API_KEY_PARAMETER),
+                        new RedactionRule("url.full", MaskingStrategy.DEFAULT, null)
+                    )
+                )
+            );
+
+            // When
+            var result = redactor.redact(Attributes.of(URL, "/orders?api-key=a&s=1"));
+
+            // Then
+            assertThat(result.get(URL)).isEqualTo("[REDACTED]");
         }
     }
 
