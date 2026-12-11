@@ -1,3 +1,10 @@
+# [9.24.0](https://github.com/gravitee-io/gravitee-node/compare/9.23.2...9.24.0) (2026-12-11)
+
+
+### Features
+
+* **license:** add the AI Gateway Free and Team tiers with their features and limits ([13934d2](https://github.com/gravitee-io/gravitee-node/commit/13934d25c60097738a74b1a0004bdb56ed86147e))
+
 ## [9.23.2](https://github.com/gravitee-io/gravitee-node/compare/9.23.1...9.23.2) (2026-12-07)
 
 
