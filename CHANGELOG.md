@@ -1,3 +1,10 @@
+# [9.26.0](https://github.com/gravitee-io/gravitee-node/compare/9.25.0...9.26.0) (2026-12-11)
+
+
+### Features
+
+* **opentelemetry:** let callers decorate the span export processor of a tracer ([747946d](https://github.com/gravitee-io/gravitee-node/commit/747946d51bff740b848f1dcece74e15b803a436d))
+
 # [9.25.0](https://github.com/gravitee-io/gravitee-node/compare/9.24.0...9.25.0) (2026-12-11)
 
 
