@@ -1,3 +1,10 @@
+# [9.25.0](https://github.com/gravitee-io/gravitee-node/compare/9.24.0...9.25.0) (2026-12-11)
+
+
+### Features
+
+* **license:** add native-mqtt pack ([0399780](https://github.com/gravitee-io/gravitee-node/commit/039978066605dbc98ed283370c1a3b84433730a6))
+
 # [9.24.0](https://github.com/gravitee-io/gravitee-node/compare/9.23.2...9.24.0) (2026-12-11)
 
 
