@@ -1,3 +1,12 @@
+# [10.0.0-alpha.3](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.2...10.0.0-alpha.3) (2026-12-11)
+
+
+### Features
+
+* **license:** add native-mqtt pack ([7c7cef8](https://github.com/gravitee-io/gravitee-node/commit/7c7cef8361e776965cffa13c9174e0f893e31cdb))
+* **license:** add the AI Gateway Free and Team tiers with their features and limits ([d48feb9](https://github.com/gravitee-io/gravitee-node/commit/d48feb93ffc5b901377db1440fd343e3028c863d))
+* **opentelemetry:** let callers decorate the span export processor of a tracer ([da9e371](https://github.com/gravitee-io/gravitee-node/commit/da9e3713036ad04829a30def696a27c2c8880ce5))
+
 # [10.0.0-alpha.2](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.1...10.0.0-alpha.2) (2026-12-11)
 
 
