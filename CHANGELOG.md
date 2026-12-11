@@ -1,3 +1,17 @@
+# [10.0.0-alpha.2](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.1...10.0.0-alpha.2) (2026-12-11)
+
+
+### Features
+
+* **java:** build on gravitee-parent 25 ([478bcbf](https://github.com/gravitee-io/gravitee-node/commit/478bcbfd64461d0a50d90ad4f880686fbd3c8941))
+
+
+### BREAKING CHANGES
+
+* **java:** gravitee-node is compiled for Java 25; consumers need JDK 25 to build and run.
+
+https://gravitee.atlassian.net/browse/APIM-15551
+
 # [10.0.0-alpha.1](https://github.com/gravitee-io/gravitee-node/compare/9.23.2...10.0.0-alpha.1) (2026-12-10)
 
 
