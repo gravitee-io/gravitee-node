@@ -226,6 +226,44 @@ class InMemoryCacheTest {
                     assertThat(listenerCalled).isTrue();
                 });
         }
+
+        @Test
+        void should_notify_expiry_and_addition_when_putting_over_an_expired_entry() throws InterruptedException {
+            Cache<String, String> cache = new InMemoryCache<>(CACHE_NAME, CacheConfiguration.builder().build());
+            List<String> events = new CopyOnWriteArrayList<>();
+            cache.addCacheListener(
+                new CacheListener<>() {
+                    @Override
+                    public void onEntryAdded(final String key, final String value) {
+                        events.add("added:" + value);
+                    }
+
+                    @Override
+                    public void onEntryUpdated(final String key, final String oldValue, final String value) {
+                        events.add("updated:" + value);
+                    }
+
+                    @Override
+                    public void onEntryExpired(final String key, final String value) {
+                        events.add("expired:" + value);
+                    }
+                }
+            );
+            cache.put(TEST_KEY, TEST_VALUE, 100, TimeUnit.MILLISECONDS);
+            Thread.sleep(300);
+
+            assertThat(cache.put(TEST_KEY, TEST_VALUE_UPDATED)).isNull();
+
+            await()
+                .atMost(1, TimeUnit.SECONDS)
+                .untilAsserted(() ->
+                    assertThat(events).containsExactlyInAnyOrder(
+                        "added:" + TEST_VALUE,
+                        "expired:" + TEST_VALUE,
+                        "added:" + TEST_VALUE_UPDATED
+                    )
+                );
+        }
     }
 
     @Nested
