@@ -18,15 +18,21 @@ package io.gravitee.node.plugin.cache.common;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.gravitee.node.api.cache.Cache;
 import io.gravitee.node.api.cache.CacheConfiguration;
 import io.gravitee.node.api.cache.CacheListener;
+import io.reactivex.rxjava3.core.Flowable;
+import io.reactivex.rxjava3.core.Maybe;
+import io.reactivex.rxjava3.schedulers.Schedulers;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.DisplayNameGeneration;
 import org.junit.jupiter.api.DisplayNameGenerator;
 import org.junit.jupiter.api.Nested;
@@ -54,6 +60,14 @@ public abstract class AbstractCacheContractTest {
 
     protected Cache<String, String> newCache(CacheConfiguration configuration) {
         return createCache("contract-" + UUID.randomUUID(), configuration);
+    }
+
+    /**
+     * Whether a read in a cache with only a time to idle keeps an entry's own, shorter time to live. When it does not, the
+     * test is skipped and the implementation's own tests assert what a read does.
+     */
+    protected boolean keepsOwnTtlWhenReadInIdleCache() {
+        return true;
     }
 
     @Nested
@@ -273,6 +287,472 @@ public abstract class AbstractCacheContractTest {
                 assertThat(cache.get(KEY)).isEqualTo("a");
                 Thread.sleep(200);
             }
+        }
+    }
+
+    @Nested
+    class Compute {
+
+        @Test
+        void should_compute_if_absent_only_when_key_is_absent() {
+            Cache<String, String> cache = newCache();
+
+            assertThat(cache.computeIfAbsent(KEY, k -> "a")).isEqualTo("a");
+            assertThat(cache.computeIfAbsent(KEY, k -> "b")).isEqualTo("a");
+            assertThat(cache.get(KEY)).isEqualTo("a");
+        }
+
+        @Test
+        void should_write_nothing_when_compute_if_absent_returns_null() {
+            Cache<String, String> cache = newCache();
+
+            assertThat(cache.computeIfAbsent(KEY, k -> null)).isNull();
+            assertThat(cache.containsKey(KEY)).isFalse();
+        }
+
+        @Test
+        void should_compute_if_present_only_when_key_is_present() {
+            Cache<String, String> cache = newCache();
+
+            assertThat(cache.computeIfPresent(KEY, (k, v) -> "b")).isNull();
+            assertThat(cache.containsKey(KEY)).isFalse();
+
+            cache.put(KEY, "a");
+            assertThat(cache.computeIfPresent(KEY, (k, v) -> v + "b")).isEqualTo("ab");
+            assertThat(cache.get(KEY)).isEqualTo("ab");
+        }
+
+        @Test
+        void should_remove_entry_when_compute_if_present_returns_null() {
+            Cache<String, String> cache = newCache();
+            cache.put(KEY, "a");
+
+            assertThat(cache.computeIfPresent(KEY, (k, v) -> null)).isNull();
+            assertThat(cache.containsKey(KEY)).isFalse();
+        }
+
+        @Test
+        void should_compute_from_the_current_value() {
+            Cache<String, String> cache = newCache();
+
+            assertThat(cache.compute(KEY, (k, v) -> v == null ? "a" : v + "b")).isEqualTo("a");
+            assertThat(cache.compute(KEY, (k, v) -> v == null ? "a" : v + "b")).isEqualTo("ab");
+            assertThat(cache.get(KEY)).isEqualTo("ab");
+        }
+
+        @Test
+        void should_write_nothing_when_compute_returns_null_for_an_absent_key() {
+            Cache<String, String> cache = newCache();
+
+            assertThat(cache.compute(KEY, (k, v) -> null)).isNull();
+            assertThat(cache.containsKey(KEY)).isFalse();
+        }
+
+        @Test
+        void should_remove_entry_when_compute_returns_null() {
+            Cache<String, String> cache = newCache();
+            cache.put(KEY, "a");
+
+            assertThat(cache.compute(KEY, (k, v) -> null)).isNull();
+            assertThat(cache.containsKey(KEY)).isFalse();
+        }
+
+        @Test
+        void should_compute_reactively() {
+            Cache<String, String> cache = newCache();
+
+            cache
+                .rxComputeIfAbsent(KEY, k -> "a")
+                .test()
+                .awaitDone(5, TimeUnit.SECONDS)
+                .assertValue("a");
+            cache
+                .rxComputeIfPresent(KEY, (k, v) -> v + "b")
+                .test()
+                .awaitDone(5, TimeUnit.SECONDS)
+                .assertValue("ab");
+            cache
+                .rxCompute(KEY, (k, v) -> v + "c")
+                .test()
+                .awaitDone(5, TimeUnit.SECONDS)
+                .assertValue("abc");
+            cache
+                .rxComputeIfPresent(KEY, (k, v) -> null)
+                .test()
+                .awaitDone(5, TimeUnit.SECONDS)
+                .assertComplete()
+                .assertNoValues();
+            assertThat(cache.containsKey(KEY)).isFalse();
+        }
+
+        @Test
+        void should_compute_when_subscribed_not_when_built() throws InterruptedException {
+            Cache<String, String> cache = newCache();
+            Maybe<String> compute = cache.rxCompute(KEY, (k, v) -> "a");
+
+            Thread.sleep(300);
+            assertThat(cache.containsKey(KEY)).isFalse();
+            compute.test().awaitDone(5, TimeUnit.SECONDS).assertValue("a");
+        }
+
+        @Test
+        void should_compute_again_on_each_subscription() {
+            Cache<String, String> cache = newCache();
+            Maybe<String> increment = cache.rxCompute(KEY, (k, v) -> String.valueOf(v == null ? 1 : Integer.parseInt(v) + 1));
+
+            increment.test().awaitDone(5, TimeUnit.SECONDS).assertValue("1");
+            increment.test().awaitDone(5, TimeUnit.SECONDS).assertValue("2");
+            cache.put(KEY, "10");
+            increment.test().awaitDone(5, TimeUnit.SECONDS).assertValue("11");
+        }
+
+        @Test
+        void should_apply_every_concurrent_compute_exactly_once() {
+            Cache<String, String> cache = newCache();
+            int writers = 8;
+            int incrementsPerWriter = 25;
+
+            Flowable.range(0, writers)
+                .flatMapCompletable(
+                    writer ->
+                        Flowable.range(0, incrementsPerWriter)
+                            .concatMapCompletable(i ->
+                                cache.rxCompute(KEY, (k, v) -> String.valueOf(v == null ? 1 : Integer.parseInt(v) + 1)).ignoreElement()
+                            )
+                            .subscribeOn(Schedulers.io()),
+                    false,
+                    writers
+                )
+                .blockingAwait(60, TimeUnit.SECONDS);
+
+            assertThat(cache.get(KEY)).isEqualTo(String.valueOf(writers * incrementsPerWriter));
+        }
+
+        @Test
+        void should_keep_a_single_value_when_computing_if_absent_concurrently() {
+            Cache<String, String> cache = newCache();
+
+            List<String> results = Flowable.range(0, 8)
+                .flatMapMaybe(i -> cache.rxComputeIfAbsent(KEY, k -> "writer-" + i).subscribeOn(Schedulers.io()))
+                .toList()
+                .blockingGet();
+
+            assertThat(results).hasSize(8).containsOnly(cache.get(KEY));
+        }
+
+        @Test
+        void should_notify_computed_entries() {
+            Cache<String, String> cache = newCache();
+            RecordingListener listener = new RecordingListener();
+            cache.addCacheListener(listener);
+
+            cache.compute(KEY, (k, v) -> "a");
+            await()
+                .atMost(3, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertThat(listener.events).containsExactly("added:key=a"));
+            cache.compute(KEY, (k, v) -> "b");
+            await()
+                .atMost(3, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertThat(listener.events).containsExactly("added:key=a", "updated:key=a->b"));
+        }
+
+        @Test
+        void should_rethrow_the_exception_of_the_function_unchanged_and_write_nothing() {
+            Cache<String, String> cache = newCache();
+            cache.put("present", "a");
+            IllegalStateException failure = new IllegalStateException("function failure");
+
+            assertThatThrownBy(() ->
+                cache.compute(KEY, (k, v) -> {
+                    throw failure;
+                })
+            ).isSameAs(failure);
+            assertThatThrownBy(() ->
+                cache.computeIfAbsent(KEY, k -> {
+                    throw failure;
+                })
+            ).isSameAs(failure);
+            assertThatThrownBy(() ->
+                cache.computeIfPresent("present", (k, v) -> {
+                    throw failure;
+                })
+            ).isSameAs(failure);
+            assertThatThrownBy(() ->
+                cache.compute(
+                    KEY,
+                    (k, v) -> {
+                        throw failure;
+                    },
+                    10,
+                    TimeUnit.SECONDS
+                )
+            ).isSameAs(failure);
+            cache
+                .rxCompute(KEY, (k, v) -> {
+                    throw failure;
+                })
+                .test()
+                .awaitDone(5, TimeUnit.SECONDS)
+                .assertError(failure);
+            cache
+                .rxComputeIfPresent(
+                    "present",
+                    (k, v) -> {
+                        throw failure;
+                    },
+                    10,
+                    TimeUnit.SECONDS
+                )
+                .test()
+                .awaitDone(5, TimeUnit.SECONDS)
+                .assertError(failure);
+
+            assertThat(cache.containsKey(KEY)).isFalse();
+            assertThat(cache.get("present")).isEqualTo("a");
+        }
+
+        @Test
+        void should_apply_every_concurrent_compute_exactly_once_whatever_its_variant() {
+            Cache<String, String> cache = newCache();
+            cache.put(KEY, "0");
+            int writers = 8;
+            int incrementsPerWriter = 24;
+
+            Flowable.range(0, writers)
+                .flatMapCompletable(
+                    writer ->
+                        Flowable.range(0, incrementsPerWriter)
+                            .concatMapCompletable(i -> {
+                                BiFunction<String, String, String> increment = (k, v) ->
+                                    String.valueOf(v == null ? 1 : Integer.parseInt(v) + 1);
+                                return switch (i % 3) {
+                                    case 0 -> cache.rxCompute(KEY, increment).ignoreElement();
+                                    case 1 -> cache.rxCompute(KEY, increment, 30, TimeUnit.SECONDS).ignoreElement();
+                                    default -> cache.rxComputeIfPresent(KEY, increment, 30, TimeUnit.SECONDS).ignoreElement();
+                                };
+                            })
+                            .subscribeOn(Schedulers.io()),
+                    false,
+                    writers
+                )
+                .blockingAwait(60, TimeUnit.SECONDS);
+
+            assertThat(cache.get(KEY)).isEqualTo(String.valueOf(writers * incrementsPerWriter));
+        }
+    }
+
+    @Nested
+    class ComputeExpiry {
+
+        @Test
+        void should_keep_the_semantics_of_compute_with_a_ttl() {
+            Cache<String, String> cache = newCache();
+            cache.put(KEY, "a");
+
+            assertThat(cache.computeIfAbsent(KEY, k -> "other", 10, TimeUnit.SECONDS)).isEqualTo("a");
+            assertThat(cache.computeIfAbsent("absent", k -> null, 10, TimeUnit.SECONDS)).isNull();
+            assertThat(cache.computeIfPresent("absent", (k, v) -> "b", 10, TimeUnit.SECONDS)).isNull();
+            assertThat(cache.compute(KEY, (k, v) -> v + "b", 10, TimeUnit.SECONDS)).isEqualTo("ab");
+            assertThat(cache.computeIfPresent(KEY, (k, v) -> null, 10, TimeUnit.SECONDS)).isNull();
+            assertThat(cache.containsKey(KEY)).isFalse();
+            assertThat(cache.containsKey("absent")).isFalse();
+        }
+
+        @Test
+        void should_not_expire_entry_computed_without_ttl_in_a_cache_without_ttl() throws InterruptedException {
+            Cache<String, String> cache = newCache();
+            cache.compute("plain", (k, v) -> "a");
+            cache.compute("zero", (k, v) -> "a", 0, TimeUnit.MILLISECONDS);
+
+            Thread.sleep(1500);
+
+            assertThat(cache.get("plain")).isEqualTo("a");
+            assertThat(cache.get("zero")).isEqualTo("a");
+        }
+
+        @Test
+        void should_notify_entries_computed_with_a_ttl() {
+            Cache<String, String> cache = newCache();
+            RecordingListener listener = new RecordingListener();
+            cache.addCacheListener(listener);
+
+            cache.compute(KEY, (k, v) -> "a", 10, TimeUnit.SECONDS);
+            cache.computeIfPresent(KEY, (k, v) -> "b", 10, TimeUnit.SECONDS);
+
+            await()
+                .atMost(3, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertThat(listener.events).containsExactly("added:key=a", "updated:key=a->b"));
+        }
+
+        @Test
+        void should_apply_every_concurrent_compute_with_a_ttl_exactly_once() {
+            Cache<String, String> cache = newCache();
+            int writers = 8;
+            int incrementsPerWriter = 25;
+
+            Flowable.range(0, writers)
+                .flatMapCompletable(
+                    writer ->
+                        Flowable.range(0, incrementsPerWriter)
+                            .concatMapCompletable(i ->
+                                cache
+                                    .rxCompute(KEY, (k, v) -> String.valueOf(v == null ? 1 : Integer.parseInt(v) + 1), 30, TimeUnit.SECONDS)
+                                    .ignoreElement()
+                            )
+                            .subscribeOn(Schedulers.io()),
+                    false,
+                    writers
+                )
+                .blockingAwait(60, TimeUnit.SECONDS);
+
+            assertThat(cache.get(KEY)).isEqualTo(String.valueOf(writers * incrementsPerWriter));
+        }
+
+        @Test
+        void should_expire_entries_computed_with_their_own_ttl() {
+            Cache<String, String> cache = newCache();
+            cache.put("present", "a");
+
+            assertThat(cache.computeIfAbsent("absent", k -> "a", 500, TimeUnit.MILLISECONDS)).isEqualTo("a");
+            assertThat(cache.computeIfPresent("present", (k, v) -> "b", 500, TimeUnit.MILLISECONDS)).isEqualTo("b");
+            cache
+                .rxCompute("reactive", (k, v) -> "c", 500, TimeUnit.MILLISECONDS)
+                .test()
+                .awaitDone(5, TimeUnit.SECONDS)
+                .assertValue("c");
+
+            await()
+                .atMost(4, TimeUnit.SECONDS)
+                .untilAsserted(() -> {
+                    assertThat(cache.get("absent")).isNull();
+                    assertThat(cache.get("present")).isNull();
+                    assertThat(cache.get("reactive")).isNull();
+                });
+        }
+
+        @Test
+        void should_apply_configured_ttl_to_computed_entries() {
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(1000).build());
+
+            cache.compute("plain", (k, v) -> "a");
+            cache.compute("zero", (k, v) -> "a", 0, TimeUnit.MILLISECONDS);
+            cache
+                .rxComputeIfAbsent("reactive", k -> "a")
+                .test()
+                .awaitDone(5, TimeUnit.SECONDS)
+                .assertValue("a");
+
+            assertThat(cache.get("plain")).isEqualTo("a");
+            await()
+                .atMost(4, TimeUnit.SECONDS)
+                .untilAsserted(() -> {
+                    assertThat(cache.get("plain")).isNull();
+                    assertThat(cache.get("zero")).isNull();
+                    assertThat(cache.get("reactive")).isNull();
+                });
+        }
+
+        @Test
+        void should_reject_a_compute_ttl_bigger_than_the_configured_one_without_writing() {
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(1000).build());
+
+            assertThatThrownBy(() -> cache.compute(KEY, (k, v) -> "a", 1, TimeUnit.MINUTES)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> cache.computeIfAbsent(KEY, k -> "a", 1, TimeUnit.MINUTES)).isInstanceOf(
+                IllegalArgumentException.class
+            );
+            cache
+                .rxCompute(KEY, (k, v) -> "a", 1, TimeUnit.MINUTES)
+                .test()
+                .awaitDone(5, TimeUnit.SECONDS)
+                .assertError(IllegalArgumentException.class);
+            assertThat(cache.containsKey(KEY)).isFalse();
+            cache.put("present", "a");
+            assertThatThrownBy(() -> cache.computeIfPresent("present", (k, v) -> "b", 1, TimeUnit.MINUTES)).isInstanceOf(
+                IllegalArgumentException.class
+            );
+            assertThat(cache.get("present")).isEqualTo("a");
+        }
+
+        // Hazelcast tracks idle time with a one-second resolution and cannot hold a 1s idle time reliably, so use 2s
+
+        @Test
+        void should_expire_computed_entry_not_read_within_the_idle_time() throws InterruptedException {
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToIdleInMs(2000).build());
+            cache.compute("compute", (k, v) -> "a");
+            cache.computeIfAbsent("absent", k -> "a");
+            cache.put("present", "a");
+            cache
+                .rxComputeIfPresent("present", (k, v) -> "b")
+                .test()
+                .awaitDone(5, TimeUnit.SECONDS)
+                .assertValue("b");
+            // Its own time to live is longer than the idle time, which still applies
+            cache.compute("own-ttl", (k, v) -> "a", 1, TimeUnit.MINUTES);
+
+            // Polling with get would itself keep the entries alive, so wait without reading
+            Thread.sleep(4000);
+
+            assertThat(cache.get("own-ttl")).isNull();
+            assertThat(cache.get("compute")).isNull();
+            assertThat(cache.get("absent")).isNull();
+            assertThat(cache.get("present")).isNull();
+        }
+
+        @Test
+        void should_keep_computed_entry_read_within_the_idle_time() throws InterruptedException {
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToIdleInMs(2000).build());
+            cache.compute(KEY, (k, v) -> "a");
+
+            long until = System.currentTimeMillis() + 5000;
+            while (System.currentTimeMillis() < until) {
+                assertThat(cache.get(KEY)).isEqualTo("a");
+                Thread.sleep(200);
+            }
+        }
+
+        @Test
+        void should_compute_from_nothing_once_an_entry_own_ttl_passed() throws InterruptedException {
+            Cache<String, String> cache = newCache();
+            cache.computeIfAbsent("absent", k -> "old", 500, TimeUnit.MILLISECONDS);
+            cache.compute("compute", (k, v) -> "old", 500, TimeUnit.MILLISECONDS);
+            cache.compute("present", (k, v) -> "old", 500, TimeUnit.MILLISECONDS);
+            AtomicBoolean appliedOnExpired = new AtomicBoolean();
+
+            // No read in between: the expired entries must be seen as absent by compute itself
+            Thread.sleep(1500);
+
+            assertThat(cache.computeIfAbsent("absent", k -> "new")).isEqualTo("new");
+            assertThat(cache.compute("compute", (k, v) -> v == null ? "new" : v + "+stale")).isEqualTo("new");
+            assertThat(
+                cache.computeIfPresent("present", (k, v) -> {
+                    appliedOnExpired.set(true);
+                    return "stale";
+                })
+            ).isNull();
+            assertThat(appliedOnExpired).isFalse();
+            assertThat(cache.containsKey("present")).isFalse();
+        }
+
+        @Test
+        void should_expire_entry_computed_with_a_ttl_shorter_than_the_idle_time() throws InterruptedException {
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToIdleInMs(10_000).build());
+            cache.compute(KEY, (k, v) -> "a", 500, TimeUnit.MILLISECONDS);
+
+            Thread.sleep(1500);
+
+            assertThat(cache.get(KEY)).isNull();
+        }
+
+        @Test
+        void should_expire_entry_computed_with_a_ttl_shorter_than_the_idle_time_even_when_read() {
+            assumeTrue(keepsOwnTtlWhenReadInIdleCache());
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToIdleInMs(10_000).build());
+            cache.compute(KEY, (k, v) -> "a", 500, TimeUnit.MILLISECONDS);
+
+            assertThat(cache.get(KEY)).isEqualTo("a");
+            await()
+                .atMost(4, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertThat(cache.get(KEY)).isNull());
         }
     }
 
