@@ -518,7 +518,7 @@ public class RedisCache<V> implements Cache<String, V> {
      * The comparison is made on the cached form, the only one Redis holds, so it does not rely on the value type implementing
      * {@code equals}.
      */
-    private Single<Boolean> compareAndSet(String key, Optional<String> expectedCachedValue, Optional<String> newCachedValue, long expiryInMs) {
+    Single<Boolean> compareAndSet(String key, Optional<String> expectedCachedValue, Optional<String> newCachedValue, long expiryInMs) {
         return Single.fromCompletionStage(
             runScript(
                 COMPARE_AND_SET_SCRIPT,
