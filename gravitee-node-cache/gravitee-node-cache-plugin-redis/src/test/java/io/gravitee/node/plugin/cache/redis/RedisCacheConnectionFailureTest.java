@@ -103,6 +103,41 @@ public class RedisCacheConnectionFailureTest {
     }
 
     @Test
+    void should_fail_to_get_a_key() throws Exception {
+        final var test = redisCache.rxGet(UUID.randomUUID().toString()).test();
+        test.await();
+        test.assertError(CacheException.class);
+    }
+
+    @Test
+    void should_fail_to_test_a_key() throws Exception {
+        final var test = redisCache.rxContainsKey(UUID.randomUUID().toString()).test();
+        test.await();
+        test.assertError(CacheException.class);
+    }
+
+    @Test
+    void should_fail_to_list_keys() throws Exception {
+        final var test = redisCache.rxKeys().test();
+        test.await();
+        test.assertError(CacheException.class);
+    }
+
+    @Test
+    void should_fail_to_tell_whether_the_cache_is_empty() throws Exception {
+        final var test = redisCache.rxIsEmpty().test();
+        test.await();
+        test.assertError(CacheException.class);
+    }
+
+    @Test
+    void should_fail_to_compute() throws Exception {
+        final var test = redisCache.rxCompute(UUID.randomUUID().toString(), (k, v) -> "value").test();
+        test.await();
+        test.assertError(CacheException.class);
+    }
+
+    @Test
     void should_be_able_to_clear_cache() throws Exception {
         var testClear = redisCache.rxClear().test();
         testClear.await();

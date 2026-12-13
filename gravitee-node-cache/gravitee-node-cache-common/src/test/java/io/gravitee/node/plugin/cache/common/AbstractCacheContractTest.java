@@ -28,13 +28,16 @@ import io.reactivex.rxjava3.core.Flowable;
 import io.reactivex.rxjava3.core.Maybe;
 import io.reactivex.rxjava3.core.Single;
 import io.reactivex.rxjava3.schedulers.Schedulers;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.DisplayNameGeneration;
 import org.junit.jupiter.api.DisplayNameGenerator;
 import org.junit.jupiter.api.Nested;
@@ -65,6 +68,14 @@ public abstract class AbstractCacheContractTest {
     }
 
     /**
+     * Whether the cache supports {@code size}, {@code values} and {@code entrySet}. When it does not, their tests are skipped
+     * and the implementation's own tests assert the refusal.
+     */
+    protected boolean supportsSizeAndValues() {
+        return true;
+    }
+
+    /**
      * Whether a read in a cache with only a time to idle keeps an entry's own, shorter time to live. When it does not, the
      * test is skipped and the implementation's own tests assert what a read does.
      */
@@ -72,12 +83,35 @@ public abstract class AbstractCacheContractTest {
         return true;
     }
 
-    /**
-     * Whether the cache supports {@code size}, {@code values} and {@code entrySet}. When it does not, their tests are skipped
-     * and the implementation's own tests assert the refusal.
-     */
-    protected boolean supportsSizeAndValues() {
-        return true;
+    @Nested
+    class Get {
+
+        @Test
+        void should_return_nothing_when_key_is_absent() {
+            Cache<String, String> cache = newCache();
+
+            assertThat(cache.get(KEY)).isNull();
+            cache.rxGet(KEY).test().awaitDone(5, TimeUnit.SECONDS).assertComplete().assertNoValues();
+        }
+
+        @Test
+        void should_return_the_stored_value() {
+            Cache<String, String> cache = newCache();
+            cache.put(KEY, "a");
+
+            assertThat(cache.get(KEY)).isEqualTo("a");
+            cache.rxGet(KEY).test().awaitDone(5, TimeUnit.SECONDS).assertValue("a");
+        }
+
+        @Test
+        void should_not_share_entries_between_caches() {
+            Cache<String, String> cache = newCache();
+            Cache<String, String> other = newCache();
+            other.put(KEY, "a");
+
+            assertThat(cache.get(KEY)).isNull();
+            assertThat(cache.isEmpty()).isTrue();
+        }
     }
 
     @Nested
@@ -126,6 +160,48 @@ public abstract class AbstractCacheContractTest {
 
             assertThat(cache.get("k1")).isEqualTo("v1");
             assertThat(cache.get("k2")).isEqualTo("v2");
+        }
+
+        @Test
+        void should_store_all_entries_reactively() {
+            Cache<String, String> cache = newCache();
+
+            cache.rxPutAll(Map.of("k1", "v1", "k2", "v2")).test().awaitDone(5, TimeUnit.SECONDS).assertComplete();
+
+            assertThat(cache.get("k1")).isEqualTo("v1");
+            assertThat(cache.get("k2")).isEqualTo("v2");
+        }
+
+        @Test
+        void should_replace_existing_values_when_putting_all() {
+            Cache<String, String> cache = newCache();
+            cache.put("k1", "a");
+
+            cache.putAll(Map.of("k1", "b", "k2", "v2"));
+
+            assertThat(cache.get("k1")).isEqualTo("b");
+            assertThat(cache.get("k2")).isEqualTo("v2");
+        }
+
+        @Test
+        void should_return_each_previous_value_once_under_concurrent_puts() {
+            Cache<String, String> cache = newCache();
+            int writers = 20;
+
+            List<String> previousValues = Flowable.range(0, writers)
+                .flatMapSingle(i ->
+                    Single.fromCallable(() -> Optional.ofNullable(cache.put(KEY, "value-" + i))).subscribeOn(Schedulers.io())
+                )
+                .map(previous -> previous.orElse("none"))
+                .toList()
+                .blockingGet();
+
+            // Each value written is either replaced by exactly one put or is the one left in the cache
+            List<String> seen = new ArrayList<>(previousValues);
+            seen.add(cache.get(KEY));
+            List<String> expected = new ArrayList<>(List.of("none"));
+            IntStream.range(0, writers).forEach(i -> expected.add("value-" + i));
+            assertThat(seen).containsExactlyInAnyOrderElementsOf(expected);
         }
     }
 
@@ -178,6 +254,26 @@ public abstract class AbstractCacheContractTest {
         }
 
         @Test
+        void should_return_removed_value_reactively() {
+            Cache<String, String> cache = newCache();
+            cache.put(KEY, "a");
+
+            cache.rxEvict(KEY).test().awaitDone(5, TimeUnit.SECONDS).assertValue("a");
+            assertThat(cache.get(KEY)).isNull();
+        }
+
+        @Test
+        void should_remove_every_entry_on_clear_reactively() {
+            Cache<String, String> cache = newCache();
+            cache.put("k1", "v1");
+            cache.put("k2", "v2");
+
+            cache.rxClear().test().awaitDone(5, TimeUnit.SECONDS).assertComplete();
+
+            assertThat(cache.isEmpty()).isTrue();
+        }
+
+        @Test
         void should_remove_every_entry_on_clear() {
             Cache<String, String> cache = newCache();
             cache.put("k1", "v1");
@@ -187,6 +283,56 @@ public abstract class AbstractCacheContractTest {
 
             assertThat(cache.isEmpty()).isTrue();
             assertThat(cache.get("k1")).isNull();
+        }
+    }
+
+    @Nested
+    class Keys {
+
+        @Test
+        void should_list_the_keys() {
+            Cache<String, String> cache = newCache();
+            cache.put("k1", "v1");
+            cache.put("k2", "v2");
+
+            assertThat(cache.keys()).containsExactlyInAnyOrder("k1", "k2");
+            assertThat(cache.rxKeys().toList().blockingGet()).containsExactlyInAnyOrder("k1", "k2");
+        }
+
+        @Test
+        void should_tell_whether_the_cache_is_empty() {
+            Cache<String, String> cache = newCache();
+
+            assertThat(cache.isEmpty()).isTrue();
+            cache.rxIsEmpty().test().awaitDone(5, TimeUnit.SECONDS).assertValue(true);
+            cache.put(KEY, "a");
+            assertThat(cache.isEmpty()).isFalse();
+            cache.rxIsEmpty().test().awaitDone(5, TimeUnit.SECONDS).assertValue(false);
+        }
+    }
+
+    @Nested
+    class SizeAndValues {
+
+        @Test
+        void should_count_the_entries() {
+            assumeTrue(supportsSizeAndValues());
+            Cache<String, String> cache = newCache();
+            cache.put("k1", "v1");
+            cache.put("k2", "v2");
+
+            assertThat(cache.size()).isEqualTo(2);
+        }
+
+        @Test
+        void should_list_the_values_and_entries() {
+            assumeTrue(supportsSizeAndValues());
+            Cache<String, String> cache = newCache();
+            cache.put("k1", "v1");
+            cache.put("k2", "v2");
+
+            assertThat(cache.values()).containsExactlyInAnyOrder("v1", "v2");
+            assertThat(cache.entrySet()).containsExactlyInAnyOrder(Map.entry("k1", "v1"), Map.entry("k2", "v2"));
         }
     }
 
@@ -347,6 +493,62 @@ public abstract class AbstractCacheContractTest {
             Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(1000).build());
 
             assertThatThrownBy(() -> cache.put(KEY, "a", 1, TimeUnit.MINUTES)).isInstanceOf(IllegalArgumentException.class);
+        }
+
+        @Test
+        void should_reject_a_ttl_bigger_than_the_configured_one_without_writing() {
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(1000).build());
+
+            cache.rxPut(KEY, "a", 1, TimeUnit.MINUTES).test().awaitDone(5, TimeUnit.SECONDS).assertError(IllegalArgumentException.class);
+            assertThat(cache.containsKey(KEY)).isFalse();
+        }
+
+        @Test
+        void should_accept_a_ttl_equal_to_the_configured_one() {
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(1000).build());
+
+            cache.put(KEY, "a", 1000, TimeUnit.MILLISECONDS);
+
+            assertThat(cache.get(KEY)).isEqualTo("a");
+        }
+
+        @Test
+        void should_expire_entry_after_its_own_ttl_when_shorter_than_the_configured_one() {
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(60_000).build());
+            cache.put(KEY, "a", 500, TimeUnit.MILLISECONDS);
+            cache.rxPut("reactive", "a", 500, TimeUnit.MILLISECONDS).test().awaitDone(5, TimeUnit.SECONDS).assertComplete();
+
+            await()
+                .atMost(4, TimeUnit.SECONDS)
+                .untilAsserted(() -> {
+                    assertThat(cache.get(KEY)).isNull();
+                    assertThat(cache.get("reactive")).isNull();
+                });
+        }
+
+        @Test
+        void should_apply_configured_ttl_to_entries_put_all() {
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(1000).build());
+            cache.putAll(Map.of("k1", "v1", "k2", "v2"));
+
+            await()
+                .atMost(4, TimeUnit.SECONDS)
+                .untilAsserted(() -> {
+                    assertThat(cache.get("k1")).isNull();
+                    assertThat(cache.get("k2")).isNull();
+                });
+        }
+
+        @Test
+        void should_not_expire_entry_written_without_ttl_in_a_cache_without_ttl() throws InterruptedException {
+            Cache<String, String> cache = newCache();
+            cache.put("plain", "a");
+            cache.put("zero", "a", 0, TimeUnit.MILLISECONDS);
+
+            Thread.sleep(1500);
+
+            assertThat(cache.get("plain")).isEqualTo("a");
+            assertThat(cache.get("zero")).isEqualTo("a");
         }
     }
 
@@ -884,6 +1086,19 @@ public abstract class AbstractCacheContractTest {
             await()
                 .atMost(3, TimeUnit.SECONDS)
                 .untilAsserted(() -> assertThat(listener.events).containsExactly("added:key=a", "updated:key=a->b", "evicted:key=b"));
+        }
+
+        @Test
+        void should_notify_each_entry_put_all() {
+            Cache<String, String> cache = newCache();
+            RecordingListener listener = new RecordingListener();
+            cache.addCacheListener(listener);
+
+            cache.putAll(Map.of("k1", "v1", "k2", "v2"));
+
+            await()
+                .atMost(3, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertThat(listener.events).containsExactlyInAnyOrder("added:k1=v1", "added:k2=v2"));
         }
 
         @Test
