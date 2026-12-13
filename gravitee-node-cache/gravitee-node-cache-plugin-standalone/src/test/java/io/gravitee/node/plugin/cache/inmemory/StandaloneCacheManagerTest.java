@@ -18,6 +18,7 @@ package io.gravitee.node.plugin.cache.inmemory;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.gravitee.node.api.cache.Cache;
+import io.gravitee.node.api.cache.CacheConfiguration;
 import io.gravitee.node.plugin.cache.standalone.StandaloneCacheManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayNameGeneration;
@@ -61,5 +62,14 @@ class StandaloneCacheManagerTest {
         Cache<String, String> cache2 = cut.getOrCreateCache("cache");
         assertThat(cache2).isNotNull();
         assertThat(cache).isNotSameAs(cache2);
+    }
+
+    @Test
+    void should_create_a_typed_cache_as_an_untyped_one() {
+        CacheConfiguration configuration = CacheConfiguration.builder().build();
+        Cache<String, Integer> typed = cut.getOrCreateCache("typed", configuration, Integer.class);
+        typed.put("key", 42);
+        assertThat(typed.get("key")).isEqualTo(42);
+        assertThat(cut.<String, Integer>getOrCreateCache("typed", configuration)).isSameAs(typed);
     }
 }
