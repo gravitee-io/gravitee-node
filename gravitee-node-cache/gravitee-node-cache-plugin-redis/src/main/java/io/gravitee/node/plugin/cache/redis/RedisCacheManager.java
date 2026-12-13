@@ -49,7 +49,7 @@ public class RedisCacheManager extends AbstractService<CacheManager> implements 
 
     @Override
     public <K, V> Cache<K, V> getOrCreateCache(final String name) {
-        return getOrCreateCache(name, new CacheConfiguration(), null);
+        return getOrCreateCache(name, new CacheConfiguration(), (ValueMapper<V, String>) null);
     }
 
     @Override
@@ -59,7 +59,7 @@ public class RedisCacheManager extends AbstractService<CacheManager> implements 
 
     @Override
     public <K, V> Cache<K, V> getOrCreateCache(String name, CacheConfiguration configuration) {
-        return getOrCreateCache(name, configuration, null);
+        return getOrCreateCache(name, configuration, (ValueMapper<V, String>) null);
     }
 
     @Override
@@ -67,6 +67,12 @@ public class RedisCacheManager extends AbstractService<CacheManager> implements 
         return (Cache<K, V>) caches.computeIfAbsent(name, s ->
             new RedisCache<>(name, configuration, getOrCreateRedisAPI(), (ValueMapper<V, String>) valueMapper)
         );
+    }
+
+    /** Stores the values as JSON. */
+    @Override
+    public <K, V> Cache<K, V> getOrCreateCache(String name, CacheConfiguration configuration, Class<V> valueType) {
+        return getOrCreateCache(name, configuration, new JsonValueMapper<>(valueType));
     }
 
     @Override

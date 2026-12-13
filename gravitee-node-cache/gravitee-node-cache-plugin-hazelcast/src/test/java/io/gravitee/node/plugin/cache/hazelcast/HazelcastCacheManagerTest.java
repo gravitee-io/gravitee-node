@@ -87,4 +87,13 @@ class HazelcastCacheManagerTest {
         assertThat(mapConfig.getTimeToLiveSeconds()).isEqualTo(1);
         assertThat(mapConfig.getMaxIdleSeconds()).isEqualTo(2);
     }
+
+    @Test
+    void should_create_a_typed_cache_as_an_untyped_one() {
+        CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).build();
+        Cache<String, Integer> typed = cut.getOrCreateCache("typed", configuration, Integer.class);
+        typed.put("key", 42);
+        assertThat(typed.get("key")).isEqualTo(42);
+        assertThat(cut.<String, Integer>getOrCreateCache("typed", configuration)).isSameAs(typed);
+    }
 }

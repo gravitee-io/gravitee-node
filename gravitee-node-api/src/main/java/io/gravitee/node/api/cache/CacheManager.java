@@ -34,5 +34,14 @@ public interface CacheManager extends Service<CacheManager> {
         return getOrCreateCache(name, configuration);
     }
 
+    /**
+     * Creates a cache holding values of {@code valueType}. An implementation that needs to turn values into its own storage
+     * format uses the type to write and read them back; one that does not ignores it, and keeps the requirements it puts on
+     * values otherwise.
+     */
+    default <K, V> Cache<K, V> getOrCreateCache(String name, CacheConfiguration configuration, Class<V> valueType) {
+        return getOrCreateCache(name, configuration);
+    }
+
     void destroy(String name);
 }
