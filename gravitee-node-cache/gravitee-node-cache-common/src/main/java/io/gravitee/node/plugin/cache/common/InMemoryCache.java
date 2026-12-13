@@ -94,6 +94,11 @@ public class InMemoryCache<K, V> implements Cache<K, V> {
                             listener.onEntryEvicted(typeKey, value);
                             break;
                         case REPLACED:
+                            // A write over an entry past its own time to live replaces it before any read removed it
+                            if (expiringValue != null && expiringValue.hasExpired()) {
+                                listener.onEntryExpired(typeKey, value);
+                            }
+                            break;
                         case COLLECTED:
                         default:
                             break;
@@ -190,9 +195,9 @@ public class InMemoryCache<K, V> implements Cache<K, V> {
     public V put(K key, V value, long ttl, TimeUnit ttlUnit) {
         long ttlMillis = computeTTLMillis(ttl, ttlUnit);
 
-        V oldValue = get(key);
-        long expirationTimeMillis = computeExpirationTimeMillis(ttlMillis);
-        this.internalCache.put(key, new ExpiringValue<>(value, expirationTimeMillis));
+        // Replacing through the map returns the previous entry atomically: concurrent puts each get a distinct previous value.
+        ExpiringValue<V> previous = this.internalCache.asMap().put(key, new ExpiringValue<>(value, computeExpirationTimeMillis(ttlMillis)));
+        V oldValue = previous == null || previous.hasExpired() ? null : previous.value;
 
         notifyListeners(key, value, oldValue);
 
