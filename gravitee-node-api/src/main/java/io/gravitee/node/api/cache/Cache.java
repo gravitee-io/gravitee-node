@@ -28,6 +28,14 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
+ * A cache shared by the node, held in memory or in a distributed store depending on the implementation.
+ * <p>
+ * The compute methods are atomic for one key, but how they get there depends on the implementation. A distributed cache may
+ * compute optimistically: it then applies the function again when the entry changed in the meantime, and may apply it on an
+ * I/O thread. A function given to a compute method should therefore be free of side effects and should not block. Such a
+ * cache fails a compute with a {@link CacheException} when the entry keeps changing, so compute is not meant for a key that
+ * many callers write at once, such as a hot counter.
+ *
  * @author David BRASSELY (david.brassely at graviteesource.com)
  * @author GraviteeSource Team
  */
@@ -276,6 +284,98 @@ public interface Cache<K, V> {
      */
     default Maybe<V> rxCompute(K key, BiFunction<? super K, ? super V, ? extends V> remappingFunction) {
         return Maybe.fromCallable(() -> this.compute(key, remappingFunction)).subscribeOn(Schedulers.io());
+    }
+
+    /**
+     * Same as {@link #computeIfAbsent(Object, Function)} but with a time to live applied to the entry written by this call, counted from this write.
+     * The time to live must not exceed the one defined in the cache configuration, if any. A time to live of 0 or less means no per-entry expiry: the time to live of the cache still applies.
+     * Implementations that do not support a per-entry time to live ignore it.
+     * @param key the key.
+     * @param mappingFunction the function that is executed to associate the new value in case no value was present.
+     * @param ttl the time to live of the written entry.
+     * @param ttlUnit the unit of the time to live.
+     *
+     * @return the computed value if it was absent (<code>null</code> if the mapping function returns <code>null</code>) or the existing one if it was already present.
+     */
+    default V computeIfAbsent(K key, Function<? super K, ? extends V> mappingFunction, long ttl, TimeUnit ttlUnit) {
+        return this.computeIfAbsent(key, mappingFunction);
+    }
+
+    /**
+     * Same as {@link #rxComputeIfAbsent(Object, Function)} but with a time to live applied to the entry written by this call, counted from this write.
+     * The time to live must not exceed the one defined in the cache configuration, if any. A time to live of 0 or less means no per-entry expiry: the time to live of the cache still applies.
+     * @param key the key.
+     * @param mappingFunction the function that is executed to associate the new value in case no value was present.
+     * @param ttl the time to live of the written entry.
+     * @param ttlUnit the unit of the time to live.
+     *
+     * @return a <code>Maybe</code> containing the computed value if it was absent (empty if the mapping function returns <code>null</code>) or the existing one if it was already present.
+     */
+    default Maybe<V> rxComputeIfAbsent(K key, Function<? super K, ? extends V> mappingFunction, long ttl, TimeUnit ttlUnit) {
+        return Maybe.fromCallable(() -> this.computeIfAbsent(key, mappingFunction, ttl, ttlUnit)).subscribeOn(Schedulers.io());
+    }
+
+    /**
+     * Same as {@link #computeIfPresent(Object, BiFunction)} but with a time to live applied to the entry written by this call, counted from this write.
+     * The time to live must not exceed the one defined in the cache configuration, if any. A time to live of 0 or less means no per-entry expiry: the time to live of the cache still applies.
+     * Implementations that do not support a per-entry time to live ignore it.
+     * @param key the key.
+     * @param remappingFunction the function that is executed to associate the new value in case a value was present.
+     * @param ttl the time to live of the written entry.
+     * @param ttlUnit the unit of the time to live.
+     *
+     * @return the computed value (<code>null</code> if the mapping function returns <code>null</code>).
+     */
+    default V computeIfPresent(K key, BiFunction<? super K, ? super V, ? extends V> remappingFunction, long ttl, TimeUnit ttlUnit) {
+        return this.computeIfPresent(key, remappingFunction);
+    }
+
+    /**
+     * Same as {@link #rxComputeIfPresent(Object, BiFunction)} but with a time to live applied to the entry written by this call, counted from this write.
+     * The time to live must not exceed the one defined in the cache configuration, if any. A time to live of 0 or less means no per-entry expiry: the time to live of the cache still applies.
+     * @param key the key.
+     * @param remappingFunction the function that is executed to associate the new value in case a value was present.
+     * @param ttl the time to live of the written entry.
+     * @param ttlUnit the unit of the time to live.
+     *
+     * @return a <code>Maybe</code> containing the computed value (empty if the mapping function returns <code>null</code>).
+     */
+    default Maybe<V> rxComputeIfPresent(
+        K key,
+        BiFunction<? super K, ? super V, ? extends V> remappingFunction,
+        long ttl,
+        TimeUnit ttlUnit
+    ) {
+        return Maybe.fromCallable(() -> this.computeIfPresent(key, remappingFunction, ttl, ttlUnit)).subscribeOn(Schedulers.io());
+    }
+
+    /**
+     * Same as {@link #compute(Object, BiFunction)} but with a time to live applied to the entry written by this call, counted from this write.
+     * The time to live must not exceed the one defined in the cache configuration, if any. A time to live of 0 or less means no per-entry expiry: the time to live of the cache still applies.
+     * Implementations that do not support a per-entry time to live ignore it.
+     * @param key the key.
+     * @param remappingFunction the function that is executed to associate the new value.
+     * @param ttl the time to live of the written entry.
+     * @param ttlUnit the unit of the time to live.
+     *
+     * @return the computed value (<code>null</code> if the mapping function returns <code>null</code>).
+     */
+    default V compute(K key, BiFunction<? super K, ? super V, ? extends V> remappingFunction, long ttl, TimeUnit ttlUnit) {
+        return this.compute(key, remappingFunction);
+    }
+
+    /**
+     * Same as {@link #rxCompute(Object, BiFunction)} but with a time to live applied to the entry written by this call, counted from this write.
+     * The time to live must not exceed the one defined in the cache configuration, if any. A time to live of 0 or less means no per-entry expiry: the time to live of the cache still applies.
+     * @param key the key.
+     * @param remappingFunction the function that is executed to associate the new value.
+     * @param ttl the time to live of the written entry.
+     * @param ttlUnit the unit of the time to live.
+     *
+     * @return a <code>Maybe</code> containing the computed value (empty one if the mapping function returns <code>null</code>).
+     */
+    default Maybe<V> rxCompute(K key, BiFunction<? super K, ? super V, ? extends V> remappingFunction, long ttl, TimeUnit ttlUnit) {
+        return Maybe.fromCallable(() -> this.compute(key, remappingFunction, ttl, ttlUnit)).subscribeOn(Schedulers.io());
     }
 
     /**
