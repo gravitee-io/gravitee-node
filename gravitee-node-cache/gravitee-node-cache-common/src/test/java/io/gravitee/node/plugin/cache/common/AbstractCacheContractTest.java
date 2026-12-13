@@ -454,6 +454,23 @@ public abstract class AbstractCacheContractTest {
             await()
                 .atMost(3, TimeUnit.SECONDS)
                 .untilAsserted(() -> assertThat(listener.events).containsExactly("added:key=a", "updated:key=a->b"));
+            cache.computeIfPresent(KEY, (k, v) -> null);
+            await()
+                .atMost(3, TimeUnit.SECONDS)
+                .untilAsserted(() -> assertThat(listener.events).containsExactly("added:key=a", "updated:key=a->b", "evicted:key=b"));
+        }
+
+        @Test
+        void should_notify_nothing_when_computing_null_for_an_absent_key() {
+            Cache<String, String> cache = newCache();
+            RecordingListener listener = new RecordingListener();
+            cache.addCacheListener(listener);
+
+            cache.compute(KEY, (k, v) -> null);
+            cache.computeIfAbsent(KEY, k -> null);
+            cache.computeIfPresent(KEY, (k, v) -> null);
+
+            await().during(500, TimeUnit.MILLISECONDS).atMost(2, TimeUnit.SECONDS).until(listener.events::isEmpty);
         }
 
         @Test
