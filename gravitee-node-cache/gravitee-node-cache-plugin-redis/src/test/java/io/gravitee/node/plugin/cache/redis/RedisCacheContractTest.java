@@ -76,4 +76,10 @@ class RedisCacheContractTest extends AbstractCacheContractTest {
     protected Cache<String, String> createCache(String name, CacheConfiguration configuration) {
         return cacheManager.getOrCreateCache(name, configuration, IDENTITY);
     }
+
+    /** A read pushes the entry's expiry back by the whole idle time: asserted by {@link RedisCacheTest}. */
+    @Override
+    protected boolean keepsOwnTtlWhenReadInIdleCache() {
+        return false;
+    }
 }

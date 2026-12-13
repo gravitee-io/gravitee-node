@@ -30,6 +30,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
@@ -49,9 +50,17 @@ public class InMemoryCache<K, V> implements Cache<K, V> {
         new Thread(r, "gio-cache-in-memory-listeners")
     );
 
+    /** The time, in milliseconds, against which an entry's own time to live is checked. */
+    private final LongSupplier clock;
+
     public InMemoryCache(final String name, final CacheConfiguration configuration) {
+        this(name, configuration, System::currentTimeMillis);
+    }
+
+    InMemoryCache(final String name, final CacheConfiguration configuration, final LongSupplier clock) {
         this.name = name;
         this.configuration = configuration;
+        this.clock = clock;
 
         Caffeine<Object, Object> cacheBuilder = Caffeine.newBuilder();
         cacheBuilder.executor(executorService);
@@ -225,37 +234,77 @@ public class InMemoryCache<K, V> implements Cache<K, V> {
 
     @Override
     public V computeIfAbsent(final K key, final Function<? super K, ? extends V> remappingFunction) {
-        this.internalCache.asMap().computeIfAbsent(key, k -> {
-            V applied = remappingFunction.apply(k);
-            notifyListeners(k, applied, null);
-            return buildExpiringValue(applied);
-        });
-        return get(key);
+        return this.computeIfAbsent(key, remappingFunction, 0, TimeUnit.MILLISECONDS);
+    }
+
+    @Override
+    public V computeIfAbsent(final K key, final Function<? super K, ? extends V> mappingFunction, final long ttl, final TimeUnit ttlUnit) {
+        long ttlMillis = computeTTLMillis(ttl, ttlUnit);
+        while (true) {
+            // An entry past its own time to live is absent: removed first, so that the mapping function runs.
+            removeIfExpired(key);
+            boolean[] computed = { false };
+            ExpiringValue<V> result = this.internalCache.asMap().computeIfAbsent(key, k -> {
+                computed[0] = true;
+                V applied = mappingFunction.apply(k);
+                notifyListeners(k, applied, null);
+                return buildExpiringValue(applied, ttlMillis);
+            });
+            if (result == null || computed[0] || !result.hasExpired()) {
+                // A value computed here is returned even when its time to live has already passed, so a function slower
+                // than the time to live runs once.
+                return result == null ? null : result.value;
+            }
+            // The entry found reached its own time to live after the check above: remove it and compute again.
+        }
     }
 
     @Override
     public V computeIfPresent(final K key, final BiFunction<? super K, ? super V, ? extends V> remappingFunction) {
-        this.internalCache.asMap().computeIfPresent(key, (k, v) -> {
+        return this.computeIfPresent(key, remappingFunction, 0, TimeUnit.MILLISECONDS);
+    }
+
+    @Override
+    public V computeIfPresent(
+        final K key,
+        final BiFunction<? super K, ? super V, ? extends V> remappingFunction,
+        final long ttl,
+        final TimeUnit ttlUnit
+    ) {
+        long ttlMillis = computeTTLMillis(ttl, ttlUnit);
+        removeIfExpired(key);
+        ExpiringValue<V> result = this.internalCache.asMap().computeIfPresent(key, (k, v) -> {
+            if (v.hasExpired()) {
+                return null;
+            }
             V applied = remappingFunction.apply(k, v.value);
             notifyListeners(k, applied, v.value);
-            return buildExpiringValue(applied);
+            return buildExpiringValue(applied, ttlMillis);
         });
-        return get(key);
+        return result == null ? null : result.value;
     }
 
     @Override
     public V compute(final K key, final BiFunction<? super K, ? super V, ? extends V> remappingFunction) {
-        this.internalCache.asMap().compute(key, (k, v) -> {
-            V old = null;
-            V applied;
-            if (v != null) {
-                old = v.value;
-            }
-            applied = remappingFunction.apply(k, old);
+        return this.compute(key, remappingFunction, 0, TimeUnit.MILLISECONDS);
+    }
+
+    @Override
+    public V compute(
+        final K key,
+        final BiFunction<? super K, ? super V, ? extends V> remappingFunction,
+        final long ttl,
+        final TimeUnit ttlUnit
+    ) {
+        long ttlMillis = computeTTLMillis(ttl, ttlUnit);
+        removeIfExpired(key);
+        ExpiringValue<V> result = this.internalCache.asMap().compute(key, (k, v) -> {
+            V old = v == null || v.hasExpired() ? null : v.value;
+            V applied = remappingFunction.apply(k, old);
             notifyListeners(k, applied, old);
-            return buildExpiringValue(applied);
+            return buildExpiringValue(applied, ttlMillis);
         });
-        return get(key);
+        return result == null ? null : result.value;
     }
 
     @Override
@@ -291,8 +340,19 @@ public class InMemoryCache<K, V> implements Cache<K, V> {
         return ttlMillis;
     }
 
+    /**
+     * Removes the entry when it is past its own time to live, which the cache only checks when the entry is read. The removal
+     * is reported to the listeners as an expiry, as on get.
+     */
+    private void removeIfExpired(final K key) {
+        ExpiringValue<V> current = this.internalCache.asMap().get(key);
+        if (current != null && current.hasExpired()) {
+            this.internalCache.asMap().remove(key, current);
+        }
+    }
+
     private long computeExpirationTimeMillis(final long ttlMillis) {
-        return ttlMillis > 0 ? System.currentTimeMillis() + ttlMillis : 0;
+        return ttlMillis > 0 ? clock.getAsLong() + ttlMillis : 0;
     }
 
     private void notifyListeners(final K key, final V value, final V oldValue) {
@@ -308,18 +368,18 @@ public class InMemoryCache<K, V> implements Cache<K, V> {
     }
 
     @RequiredArgsConstructor
-    private static class ExpiringValue<T> {
+    private class ExpiringValue<T> {
 
         private final T value;
 
         private final long expirationTimeMillis;
 
         public boolean hasExpired() {
-            return expirationTimeMillis > 0 && expirationTimeMillis <= System.currentTimeMillis();
+            return expirationTimeMillis > 0 && expirationTimeMillis <= clock.getAsLong();
         }
     }
 
-    private static <V> ExpiringValue<V> buildExpiringValue(V applied) {
-        return applied == null ? null : new ExpiringValue<>(applied, 0);
+    private ExpiringValue<V> buildExpiringValue(V applied, long ttlMillis) {
+        return applied == null ? null : new ExpiringValue<>(applied, computeExpirationTimeMillis(ttlMillis));
     }
 }
