@@ -37,6 +37,9 @@ import lombok.CustomLog;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.*;
 import redis.embedded.RedisServer;
+import io.gravitee.node.api.cache.CacheListener;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 
 /**
  * @author Eric LELEU (eric.leleu at graviteesource.com)
@@ -50,6 +53,17 @@ public class RedisCacheTest {
     private static Cache<String, String> redisCache;
     private static RedisAPI redisAPI;
     private static RedisCacheManager cacheManager;
+    private static final ValueMapper<String, String> IDENTITY = new ValueMapper<>() {
+        @Override
+        public String toCachedValue(String value) {
+            return value;
+        }
+
+        @Override
+        public String toValue(String cachedValue) {
+            return cachedValue;
+        }
+    };
 
     @BeforeAll
     public static void redisInitialization() throws IOException {
@@ -154,7 +168,8 @@ public class RedisCacheTest {
         redisAPI.set(List.of(entryKey, "v1:old")).toCompletionStage().toCompletableFuture().get();
         cache.rxPut(key, "new").test().awaitDone(5, TimeUnit.SECONDS).assertNoErrors().assertNoValues();
         assertThat(cache.get(key)).isEqualTo("new");
-        assertThat(events).containsExactly("added:new");
+        // Listeners are notified asynchronously
+        Awaitility.await().atMost(5, TimeUnit.SECONDS).untilAsserted(() -> assertThat(events).containsExactly("added:new"));
 
         redisAPI.set(List.of(entryKey, "v1:old")).toCompletionStage().toCompletableFuture().get();
         cache.rxEvict(key).test().awaitDone(5, TimeUnit.SECONDS).assertNoErrors().assertNoValues();
@@ -272,6 +287,176 @@ public class RedisCacheTest {
         testEmpty = redisCache.rxIsEmpty().test();
         testEmpty.await();
         testEmpty.assertValue(true);
+    }
+
+    @Test
+    void should_not_wait_for_a_slow_listener() {
+        Cache<String, String> cache = cacheManager.getOrCreateCache("slow-listener", IDENTITY);
+        CountDownLatch released = new CountDownLatch(1);
+        List<String> added = new CopyOnWriteArrayList<>();
+        cache.addCacheListener(
+            new CacheListener<>() {
+                @Override
+                public void onEntryAdded(String key, String value) {
+                    try {
+                        released.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    added.add(key);
+                }
+            }
+        );
+
+        Cache<String, String> otherCache = cacheManager.getOrCreateCache("other-listener", IDENTITY);
+        List<String> otherAdded = new CopyOnWriteArrayList<>();
+        otherCache.addCacheListener(
+            new CacheListener<>() {
+                @Override
+                public void onEntryAdded(String key, String value) {
+                    otherAdded.add(key);
+                }
+            }
+        );
+
+        cache.rxPut("key", "value").test().awaitDone(2, TimeUnit.SECONDS).assertComplete();
+        otherCache.rxPut("other", "value").test().awaitDone(2, TimeUnit.SECONDS).assertComplete();
+        assertThat(added).isEmpty();
+        // The slow listener of one cache does not hold back the events of another
+        Awaitility.await()
+            .atMost(5, TimeUnit.SECONDS)
+            .untilAsserted(() -> assertThat(otherAdded).containsExactly("other"));
+
+        released.countDown();
+        Awaitility.await()
+            .atMost(5, TimeUnit.SECONDS)
+            .untilAsserted(() -> assertThat(added).containsExactly("key"));
+    }
+
+    @Test
+    void should_notify_the_writes_of_one_caller_in_order() {
+        Cache<String, String> cache = cacheManager.getOrCreateCache("ordered-listener", IDENTITY);
+        List<String> updated = new CopyOnWriteArrayList<>();
+        cache.addCacheListener(
+            new CacheListener<>() {
+                @Override
+                public void onEntryAdded(String key, String value) {
+                    updated.add(value);
+                }
+
+                @Override
+                public void onEntryUpdated(String key, String oldValue, String value) {
+                    updated.add(value);
+                }
+            }
+        );
+
+        for (int i = 0; i < 200; i++) {
+            cache.put("key", String.valueOf(i));
+        }
+
+        Awaitility.await().atMost(5, TimeUnit.SECONDS).until(() -> updated.size() == 200);
+        assertThat(updated).containsExactlyElementsOf(java.util.stream.IntStream.range(0, 200).mapToObj(String::valueOf).toList());
+    }
+
+    @Test
+    void should_drop_listener_events_beyond_the_backlog_limit() {
+        int maxPending = 50;
+        Cache<String, String> cache = new RedisCache<>("backlog-listener", CacheConfiguration.builder().build(), redisAPI, IDENTITY, maxPending);
+        CountDownLatch released = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger delivered = new java.util.concurrent.atomic.AtomicInteger();
+        cache.addCacheListener(
+            new CacheListener<>() {
+                @Override
+                public void onEntryAdded(String key, String value) {
+                    try {
+                        released.await(30, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    delivered.incrementAndGet();
+                }
+            }
+        );
+        int writes = maxPending + 100;
+
+        io.reactivex.rxjava3.core.Flowable.range(0, writes)
+            .flatMapCompletable(i -> cache.rxPut("key-" + i, "value").ignoreElement(), false, 64)
+            .blockingAwait(60, TimeUnit.SECONDS);
+        released.countDown();
+
+        Awaitility.await()
+            .atMost(30, TimeUnit.SECONDS)
+            .untilAsserted(() -> assertThat(delivered).hasValueBetween(maxPending, maxPending + 1));
+    }
+
+    @Test
+    void should_keep_notifying_and_not_fail_the_write_when_a_listener_fails() {
+        Cache<String, String> cache = cacheManager.getOrCreateCache("failing-listener", IDENTITY);
+        List<String> added = new CopyOnWriteArrayList<>();
+        cache.addCacheListener(
+            new CacheListener<>() {
+                @Override
+                public void onEntryAdded(String key, String value) {
+                    throw new IllegalStateException("listener failure");
+                }
+            }
+        );
+        cache.addCacheListener(
+            new CacheListener<>() {
+                @Override
+                public void onEntryAdded(String key, String value) {
+                    added.add(key);
+                }
+            }
+        );
+
+        cache.put("first", "value");
+        cache.rxPut("second", "value").test().awaitDone(5, TimeUnit.SECONDS).assertNoErrors();
+
+        Awaitility.await()
+            .atMost(5, TimeUnit.SECONDS)
+            .untilAsserted(() -> assertThat(added).containsExactly("first", "second"));
+    }
+
+    @Test
+    void should_keep_notifying_when_a_listener_throws_an_error() {
+        Cache<String, String> cache = cacheManager.getOrCreateCache("erroring-listener", IDENTITY);
+        List<String> afterError = new CopyOnWriteArrayList<>();
+        List<String> added = new CopyOnWriteArrayList<>();
+        cache.addCacheListener(
+            new CacheListener<>() {
+                private boolean failed;
+
+                @Override
+                public void onEntryAdded(String key, String value) {
+                    if (!failed) {
+                        failed = true;
+                        // As thrown by a listener whose plugin was reloaded
+                        throw new NoClassDefFoundError("listener class unloaded");
+                    }
+                    afterError.add(key);
+                }
+            }
+        );
+        cache.addCacheListener(
+            new CacheListener<>() {
+                @Override
+                public void onEntryAdded(String key, String value) {
+                    added.add(key);
+                }
+            }
+        );
+
+        cache.put("first", "value");
+        cache.put("second", "value");
+
+        Awaitility.await()
+            .atMost(5, TimeUnit.SECONDS)
+            .untilAsserted(() -> {
+                assertThat(added).containsExactly("first", "second");
+                assertThat(afterError).containsExactly("second");
+            });
     }
 
     @AfterAll
