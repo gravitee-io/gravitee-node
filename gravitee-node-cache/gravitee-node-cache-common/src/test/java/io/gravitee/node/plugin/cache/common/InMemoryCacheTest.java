@@ -21,9 +21,12 @@ import static org.awaitility.Awaitility.await;
 import io.gravitee.node.api.cache.Cache;
 import io.gravitee.node.api.cache.CacheConfiguration;
 import io.gravitee.node.api.cache.CacheListener;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayNameGeneration;
 import org.junit.jupiter.api.DisplayNameGenerator;
 import org.junit.jupiter.api.Nested;
@@ -1034,6 +1037,110 @@ class InMemoryCacheTest {
                 .untilAsserted(() -> {
                     assertThat(listenerCalled).isTrue();
                 });
+        }
+    }
+
+    @Nested
+    class ExpiredEntryTest {
+
+        @Test
+        void should_notify_expiry_and_computed_value_when_computing_over_an_expired_entry() throws InterruptedException {
+            Cache<String, String> cache = new InMemoryCache<>(CACHE_NAME, CacheConfiguration.builder().build());
+            List<String> events = new CopyOnWriteArrayList<>();
+            cache.addCacheListener(
+                new CacheListener<>() {
+                    @Override
+                    public void onEntryAdded(final String key, final String value) {
+                        events.add("added:" + key + "=" + value);
+                    }
+
+                    @Override
+                    public void onEntryUpdated(final String key, final String oldValue, final String value) {
+                        events.add("updated:" + key + "=" + oldValue + "->" + value);
+                    }
+
+                    @Override
+                    public void onEntryEvicted(final String key, final String value) {
+                        events.add("evicted:" + key + "=" + value);
+                    }
+
+                    @Override
+                    public void onEntryExpired(final String key, final String value) {
+                        events.add("expired:" + key + "=" + value);
+                    }
+                }
+            );
+            cache.put("compute", "old", 100, TimeUnit.MILLISECONDS);
+            cache.put("absent", "old", 100, TimeUnit.MILLISECONDS);
+            cache.put("present", "old", 100, TimeUnit.MILLISECONDS);
+            await()
+                .atMost(1, TimeUnit.SECONDS)
+                .until(() -> events.size() == 3);
+            events.clear();
+            // No read in between: each compute finds the expired entry itself
+            Thread.sleep(300);
+
+            cache.compute("compute", (k, v) -> v == null ? "new" : "stale");
+            cache.computeIfAbsent("absent", k -> "new");
+            cache.computeIfPresent("present", (k, v) -> "stale");
+
+            await()
+                .atMost(1, TimeUnit.SECONDS)
+                .untilAsserted(() ->
+                    assertThat(events).containsExactlyInAnyOrder(
+                        "expired:compute=old",
+                        "added:compute=new",
+                        "expired:absent=old",
+                        "added:absent=new",
+                        "expired:present=old"
+                    )
+                );
+            Thread.sleep(200);
+            assertThat(events).hasSize(5);
+        }
+
+        @Test
+        void should_run_once_a_compute_if_absent_slower_than_its_ttl() {
+            Cache<String, String> cache = new InMemoryCache<>(CACHE_NAME, CacheConfiguration.builder().build());
+            AtomicInteger calls = new AtomicInteger();
+
+            String value = cache.computeIfAbsent(
+                "slow",
+                k -> {
+                    calls.incrementAndGet();
+                    try {
+                        Thread.sleep(20);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return "computed";
+                },
+                1,
+                TimeUnit.MILLISECONDS
+            );
+
+            assertThat(value).isEqualTo("computed");
+            assertThat(calls).hasValue(1);
+            assertThat(cache.get("slow")).isNull();
+        }
+
+        @Test
+        void should_compute_if_absent_again_when_the_entry_found_expires_during_the_call() {
+            // Time 0 when the entry is written, 5 when the call checks it, then 20: past its time to live once found in the map
+            AtomicInteger reads = new AtomicInteger();
+            Cache<String, String> cache = new InMemoryCache<>(CACHE_NAME, CacheConfiguration.builder().build(), () ->
+                switch (reads.incrementAndGet()) {
+                    case 1 -> 0L;
+                    case 2 -> 5L;
+                    default -> 20L;
+                }
+            );
+            cache.put("key", "old", 10, TimeUnit.MILLISECONDS);
+
+            String value = cache.computeIfAbsent("key", k -> "new");
+
+            assertThat(value).isEqualTo("new");
+            assertThat(cache.get("key")).isEqualTo("new");
         }
     }
 }

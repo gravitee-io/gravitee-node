@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -78,6 +79,24 @@ public class RedisCache<V> implements Cache<String, V> {
     private static final LuaScript GET_SCRIPT = new LuaScript(
         "local value = redis.call('GET', KEYS[1]) if value then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end return value"
     );
+
+    /**
+     * Write the computed value, or delete the entry when there is none, only if the entry still holds the value read before
+     * computing. Returns 1 when applied, 0 when the entry changed in the meantime.
+     * KEYS[1]: entry key, ARGV[1]: 1 when a value was read, ARGV[2]: the value read, ARGV[3]: 1 when a value is to be written,
+     * ARGV[4]: the value to write, ARGV[5]: time to live in milliseconds, 0 for none.
+     */
+    private static final LuaScript COMPARE_AND_SET_SCRIPT = new LuaScript(
+        "local current = redis.call('GET', KEYS[1]) " +
+            "if ARGV[1] == '1' then if current ~= ARGV[2] then return 0 end elseif current then return 0 end " +
+            "if ARGV[3] ~= '1' then redis.call('DEL', KEYS[1]) " +
+            "elseif tonumber(ARGV[5]) > 0 then redis.call('SET', KEYS[1], ARGV[4], 'PX', ARGV[5]) " +
+            "else redis.call('SET', KEYS[1], ARGV[4]) end " +
+            "return 1"
+    );
+
+    private static final int COMPUTE_MAX_ATTEMPTS = 16;
+    private static final int COMPUTE_MAX_BACKOFF_SHIFT = 6;
 
     private final String name;
     private final CacheConfiguration configuration;
@@ -248,7 +267,20 @@ public class RedisCache<V> implements Cache<String, V> {
 
     @Override
     public Maybe<V> rxComputeIfAbsent(String key, Function<? super String, ? extends V> mappingFunction) {
-        throw new UnsupportedOperationException("Redis cache does not support computeIfAbsent operation");
+        return computeEntry(key, (k, current) -> mappingFunction.apply(k), true, false, 0);
+    }
+
+    @Override
+    public V computeIfAbsent(String key, Function<? super String, ? extends V> mappingFunction, long ttl, TimeUnit ttlUnit) {
+        return this.rxComputeIfAbsent(key, mappingFunction, ttl, ttlUnit).blockingGet();
+    }
+
+    /**
+     * Same as {@link #rxComputeIfAbsent(String, Function)}, the written entry expiring after the given time to live.
+     */
+    @Override
+    public Maybe<V> rxComputeIfAbsent(String key, Function<? super String, ? extends V> mappingFunction, long ttl, TimeUnit ttlUnit) {
+        return computeEntry(key, (k, current) -> mappingFunction.apply(k), true, false, ttlUnit.toMillis(ttl));
     }
 
     @Override
@@ -258,7 +290,30 @@ public class RedisCache<V> implements Cache<String, V> {
 
     @Override
     public Maybe<V> rxComputeIfPresent(String key, BiFunction<? super String, ? super V, ? extends V> remappingFunction) {
-        throw new UnsupportedOperationException("Redis cache does not support computeIfPresent operation");
+        return computeEntry(key, remappingFunction, false, true, 0);
+    }
+
+    @Override
+    public V computeIfPresent(
+        String key,
+        BiFunction<? super String, ? super V, ? extends V> remappingFunction,
+        long ttl,
+        TimeUnit ttlUnit
+    ) {
+        return this.rxComputeIfPresent(key, remappingFunction, ttl, ttlUnit).blockingGet();
+    }
+
+    /**
+     * Same as {@link #rxComputeIfPresent(String, BiFunction)}, the written entry expiring after the given time to live.
+     */
+    @Override
+    public Maybe<V> rxComputeIfPresent(
+        String key,
+        BiFunction<? super String, ? super V, ? extends V> remappingFunction,
+        long ttl,
+        TimeUnit ttlUnit
+    ) {
+        return computeEntry(key, remappingFunction, false, true, ttlUnit.toMillis(ttl));
     }
 
     @Override
@@ -268,7 +323,170 @@ public class RedisCache<V> implements Cache<String, V> {
 
     @Override
     public Maybe<V> rxCompute(String key, BiFunction<? super String, ? super V, ? extends V> remappingFunction) {
-        throw new UnsupportedOperationException("Redis cache does not support compute operation");
+        return computeEntry(key, remappingFunction, true, true, 0);
+    }
+
+    @Override
+    public V compute(String key, BiFunction<? super String, ? super V, ? extends V> remappingFunction, long ttl, TimeUnit ttlUnit) {
+        return this.rxCompute(key, remappingFunction, ttl, ttlUnit).blockingGet();
+    }
+
+    /**
+     * Same as {@link #rxCompute(String, BiFunction)}, the written entry expiring after the given time to live.
+     */
+    @Override
+    public Maybe<V> rxCompute(
+        String key,
+        BiFunction<? super String, ? super V, ? extends V> remappingFunction,
+        long ttl,
+        TimeUnit ttlUnit
+    ) {
+        return computeEntry(key, remappingFunction, true, true, ttlUnit.toMillis(ttl));
+    }
+
+    /**
+     * Computes the entry as {@link java.util.concurrent.ConcurrentMap#compute} does, with an optimistic compare-and-set: the
+     * value is read, the function applied in Java, and the result written only if the entry has not changed in the meantime.
+     * On a conflict the whole step runs again, so the function may be applied more than once: it must be free of side effects
+     * and must not block, as it runs on the Redis client event loop or the computation scheduler that paces the retries.
+     * The value returned is always the one written. After {@value #COMPUTE_MAX_ATTEMPTS} conflicts the call fails with a
+     * {@link CacheException}; an exception thrown by the function reaches the caller unchanged. A key written by many callers
+     * at once can exhaust the attempts: compute is not meant for hot counters, which need an atomic increment.
+     * The written entry gets the same expiry as a put with the same time to live. Each attempt sends the value read back to
+     * Redis as the expected value, so its size counts twice in the traffic of a compute.
+     */
+    private Maybe<V> computeEntry(
+        String key,
+        BiFunction<? super String, ? super V, ? extends V> remappingFunction,
+        boolean computeWhenAbsent,
+        boolean computeWhenPresent,
+        long ttlInMs
+    ) {
+        final long expiryInMs;
+        try {
+            expiryInMs = expiryOnWrite(effectiveTimeToLive(ttlInMs));
+        } catch (IllegalArgumentException e) {
+            return Maybe.error(e);
+        }
+        return Maybe.defer(() ->
+            computeAttempt(key, remappingFunction, computeWhenAbsent, computeWhenPresent, expiryInMs, 1)
+        ).onErrorResumeNext(ex -> {
+            if (ex instanceof RemappingFailure failure) {
+                return Maybe.error(failure.getCause());
+            }
+            return Maybe.error(ex instanceof CacheException ? ex : new CacheException("Unable to compute cache Entry", ex));
+        });
+    }
+
+    private Maybe<V> computeAttempt(
+        String key,
+        BiFunction<? super String, ? super V, ? extends V> remappingFunction,
+        boolean computeWhenAbsent,
+        boolean computeWhenPresent,
+        long expiryInMs,
+        int attempt
+    ) {
+        if (attempt > COMPUTE_MAX_ATTEMPTS) {
+            return Maybe.error(
+                new CacheException(
+                    "Unable to compute cache entry [" + key + "]: concurrently modified during " + COMPUTE_MAX_ATTEMPTS + " attempts"
+                )
+            );
+        }
+        return readCachedValue(key).flatMapMaybe(currentCachedValue -> {
+            V current = currentCachedValue.flatMap(cachedValue -> readableValue(key, cachedValue)).orElse(null);
+            if (current == null ? !computeWhenAbsent : !computeWhenPresent) {
+                return Maybe.fromOptional(Optional.ofNullable(current));
+            }
+            V computed;
+            try {
+                computed = remappingFunction.apply(key, current);
+            } catch (RuntimeException e) {
+                throw new RemappingFailure(e);
+            }
+            if (current == null && computed == null) {
+                return Maybe.empty();
+            }
+            Optional<String> computedCachedValue = Optional.ofNullable(computed).map(valueMapper::toCachedValue);
+            return compareAndSet(key, currentCachedValue, computedCachedValue, expiryInMs).flatMapMaybe(applied -> {
+                if (!applied) {
+                    // A random pause growing with each attempt spreads the writers of a hot key, which would otherwise keep colliding.
+                    long backoffMs = ThreadLocalRandom.current().nextLong(1L << Math.min(attempt, COMPUTE_MAX_BACKOFF_SHIFT));
+                    return Maybe.timer(backoffMs, TimeUnit.MILLISECONDS).flatMap(ignore ->
+                        computeAttempt(key, remappingFunction, computeWhenAbsent, computeWhenPresent, expiryInMs, attempt + 1)
+                    );
+                }
+                notifyComputed(key, current, computed);
+                return Maybe.fromOptional(Optional.ofNullable(computed));
+            });
+        });
+    }
+
+    /**
+     * The entry as Redis holds it. In a cache that refreshes on read, reading it counts as an access, as for get: a compute
+     * that returns the present value without writing still pushes its expiry back.
+     */
+    private Single<Optional<String>> readCachedValue(String key) {
+        final var request = refreshesOnRead()
+            ? runScript(GET_SCRIPT, getRedisEntryKey(key), Long.toString(configuration.getTimeToIdleInMs()))
+            : this.redisAPI.get(getRedisEntryKey(key));
+        return Maybe.fromCompletionStage(request.toCompletionStage())
+            .flatMapSingle(this::throwExceptionOnError)
+            .map(response -> Optional.of(asString(response)))
+            .defaultIfEmpty(Optional.empty());
+    }
+
+    /**
+     * A stored value this mapper cannot read (one written in another format, during a rolling upgrade for instance) is
+     * computed as absent, as put counts it. The compare-and-set still expects its cached form, so it is replaced safely.
+     */
+    private Optional<V> readableValue(String key, String cachedValue) {
+        try {
+            return Optional.ofNullable(valueMapper.toValue(cachedValue));
+        } catch (Exception e) {
+            log.warn("Value of cache entry '{}' in cache '{}' cannot be read, computed as absent: {}", key, name, e.toString());
+            return Optional.empty();
+        }
+    }
+
+    /** An exception thrown by the caller's function, carried through the reactive chain to reach the caller unchanged. */
+    private static final class RemappingFailure extends RuntimeException {
+
+        private RemappingFailure(RuntimeException cause) {
+            super(cause);
+        }
+    }
+
+    /**
+     * The comparison is made on the cached form, the only one Redis holds, so it does not rely on the value type implementing
+     * {@code equals}.
+     */
+    private Single<Boolean> compareAndSet(String key, Optional<String> expectedCachedValue, Optional<String> newCachedValue, long expiryInMs) {
+        return Single.fromCompletionStage(
+            runScript(
+                COMPARE_AND_SET_SCRIPT,
+                getRedisEntryKey(key),
+                expectedCachedValue.isPresent() ? "1" : "0",
+                expectedCachedValue.orElse(""),
+                newCachedValue.isPresent() ? "1" : "0",
+                newCachedValue.orElse(""),
+                Long.toString(expiryInMs)
+            ).toCompletionStage()
+        )
+            .flatMap(this::throwExceptionOnError)
+            .map(response -> response.toInteger() == 1);
+    }
+
+    private void notifyComputed(String key, V oldValue, V newValue) {
+        this.cacheListeners.values().forEach(listener -> {
+            if (newValue == null) {
+                listener.onEntryEvicted(key, oldValue);
+            } else if (oldValue == null) {
+                listener.onEntryAdded(key, newValue);
+            } else {
+                listener.onEntryUpdated(key, oldValue, newValue);
+            }
+        });
     }
 
     @Override

@@ -26,6 +26,8 @@ import io.gravitee.node.api.cache.CacheConfiguration;
 import io.gravitee.node.api.cache.CacheListener;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterAll;
@@ -73,6 +75,29 @@ public class HazelcastCacheTest {
     public void afterEach() {
         IMap<Object, Object> map = hazelcastInstance.getMap(cacheName);
         map.destroy();
+    }
+
+    /** Starts a compute with a time to live on {@link #TEST_KEY} and returns once its function runs, the key locked for 500 ms. */
+    private static CompletableFuture<String> computeHoldingTheKey(Cache<String, String> cache) throws InterruptedException {
+        CountDownLatch computing = new CountDownLatch(1);
+        CompletableFuture<String> compute = CompletableFuture.supplyAsync(() ->
+            cache.compute(
+                TEST_KEY,
+                (k, v) -> {
+                    computing.countDown();
+                    try {
+                        Thread.sleep(500);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return "computed";
+                },
+                10,
+                TimeUnit.SECONDS
+            )
+        );
+        assertThat(computing.await(5, TimeUnit.SECONDS)).isTrue();
+        return compute;
     }
 
     @Nested
@@ -353,6 +378,20 @@ public class HazelcastCacheTest {
     class PutAllTest {
 
         @Test
+        void should_not_lose_a_put_all_made_while_a_compute_with_a_ttl_holds_the_key() throws Exception {
+            Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(
+                cacheName,
+                CacheConfiguration.builder().distributed(true).build()
+            );
+            CompletableFuture<String> compute = computeHoldingTheKey(cache);
+
+            cache.putAll(Map.of(TEST_KEY, TEST_VALUE));
+
+            assertThat(compute.get(5, TimeUnit.SECONDS)).isEqualTo("computed");
+            assertThat(cache.get(TEST_KEY)).isEqualTo(TEST_VALUE);
+        }
+
+        @Test
         void should_put_all_values_to_cache() {
             CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
@@ -427,6 +466,20 @@ public class HazelcastCacheTest {
 
     @Nested
     class RxPutAllTest {
+
+        @Test
+        void should_not_lose_a_put_all_made_while_a_compute_with_a_ttl_holds_the_key() throws Exception {
+            Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(
+                cacheName,
+                CacheConfiguration.builder().distributed(true).build()
+            );
+            CompletableFuture<String> compute = computeHoldingTheKey(cache);
+
+            cache.rxPutAll(Map.of(TEST_KEY, TEST_VALUE)).blockingAwait(5, TimeUnit.SECONDS);
+
+            assertThat(compute.get(5, TimeUnit.SECONDS)).isEqualTo("computed");
+            assertThat(cache.get(TEST_KEY)).isEqualTo(TEST_VALUE);
+        }
 
         @Test
         void should_put_all_values_to_cache() {
