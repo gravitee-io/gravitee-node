@@ -358,6 +358,10 @@ public class InMemoryCache<K, V> implements Cache<K, V> {
     private void notifyListeners(final K key, final V value, final V oldValue) {
         executorService.execute(() ->
             cacheListeners.forEach((id, listener) -> {
+                if (value == null) {
+                    // A compute returning null removes the entry, which the removal listener reports, or writes nothing.
+                    return;
+                }
                 if (oldValue == null) {
                     listener.onEntryAdded(key, value);
                 } else {
