@@ -85,7 +85,7 @@ public class HazelcastCache<K, V> implements Cache<K, V> {
 
     @Override
     public Maybe<V> rxGet(final K key) {
-        return Maybe.fromCompletionStage(this.cache.getAsync(key));
+        return Maybe.defer(() -> Maybe.fromCompletionStage(this.cache.getAsync(key)));
     }
 
     @Override
@@ -99,7 +99,7 @@ public class HazelcastCache<K, V> implements Cache<K, V> {
 
     @Override
     public Maybe<V> rxPut(final K key, final V value) {
-        return Maybe.fromCompletionStage(this.cache.putAsync(key, value));
+        return Maybe.defer(() -> Maybe.fromCompletionStage(this.cache.putAsync(key, value)));
     }
 
     @Override
@@ -238,7 +238,7 @@ public class HazelcastCache<K, V> implements Cache<K, V> {
 
     @Override
     public Maybe<V> rxEvict(final K key) {
-        return Maybe.fromCompletionStage(this.cache.removeAsync(key));
+        return Maybe.defer(() -> Maybe.fromCompletionStage(this.cache.removeAsync(key)));
     }
 
     @Override
