@@ -82,4 +82,10 @@ class RedisCacheContractTest extends AbstractCacheContractTest {
     protected boolean keepsOwnTtlWhenReadInIdleCache() {
         return false;
     }
+
+    /** Redis cannot count or list values without scanning every key: asserted by {@link RedisCacheTest}. */
+    @Override
+    protected boolean supportsSizeAndValues() {
+        return false;
+    }
 }
