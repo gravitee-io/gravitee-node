@@ -77,15 +77,15 @@ class RedisCacheContractTest extends AbstractCacheContractTest {
         return cacheManager.getOrCreateCache(name, configuration, IDENTITY);
     }
 
-    /** A read pushes the entry's expiry back by the whole idle time: asserted by {@link RedisCacheTest}. */
-    @Override
-    protected boolean keepsOwnTtlWhenReadInIdleCache() {
-        return false;
-    }
-
     /** Redis cannot count or list values without scanning every key: asserted by {@link RedisCacheTest}. */
     @Override
     protected boolean supportsSizeAndValues() {
+        return false;
+    }
+
+    /** A read pushes the entry's expiry back by the whole idle time: asserted by {@link RedisCacheTest}. */
+    @Override
+    protected boolean keepsOwnTtlWhenReadInIdleCache() {
         return false;
     }
 }

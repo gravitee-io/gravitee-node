@@ -16,12 +16,14 @@
 package io.gravitee.node.plugin.cache.hazelcast;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import com.hazelcast.config.MapConfig;
 import com.hazelcast.core.Hazelcast;
 import com.hazelcast.core.HazelcastInstance;
 import io.gravitee.node.api.cache.Cache;
 import io.gravitee.node.api.cache.CacheConfiguration;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -86,6 +88,43 @@ class HazelcastCacheManagerTest {
         MapConfig mapConfig = hazelcastInstance.getConfig().getMapConfig("sub-second");
         assertThat(mapConfig.getTimeToLiveSeconds()).isEqualTo(1);
         assertThat(mapConfig.getMaxIdleSeconds()).isEqualTo(2);
+    }
+
+    @Test
+    void should_round_durations_up_to_the_next_second() {
+        cut.getOrCreateCache("rounded", CacheConfiguration.builder().distributed(true).timeToLiveInMs(1500).timeToIdleInMs(2001).build());
+
+        MapConfig mapConfig = hazelcastInstance.getConfig().getMapConfig("rounded");
+        assertThat(mapConfig.getTimeToLiveSeconds()).isEqualTo(2);
+        assertThat(mapConfig.getMaxIdleSeconds()).isEqualTo(3);
+    }
+
+    @Test
+    void should_expire_entries_of_a_cache_with_a_sub_second_ttl() {
+        Cache<String, String> cache = cut.getOrCreateCache(
+            "sub-second-expiry",
+            CacheConfiguration.builder().distributed(true).timeToLiveInMs(500).build()
+        );
+        cache.put("sync", "value");
+        cache.rxPut("reactive", "value").blockingGet();
+
+        assertThat(cache.get("sync")).isEqualTo("value");
+        await()
+            .atMost(4, TimeUnit.SECONDS)
+            .untilAsserted(() -> {
+                assertThat(cache.get("sync")).isNull();
+                assertThat(cache.get("reactive")).isNull();
+            });
+    }
+
+    @Test
+    void should_back_a_distributed_cache_with_hazelcast_and_the_others_in_memory() {
+        assertThat(
+            cut.<String, String>getOrCreateCache("distributed", CacheConfiguration.builder().distributed(true).build())
+        ).isInstanceOf(HazelcastCache.class);
+        assertThat(cut.<String, String>getOrCreateCache("local", CacheConfiguration.builder().build())).isNotInstanceOf(
+            HazelcastCache.class
+        );
     }
 
     @Test
