@@ -17,10 +17,12 @@
 package io.gravitee.node.plugin.cache.redis;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.gravitee.node.api.cache.Cache;
 import io.gravitee.node.api.cache.CacheConfiguration;
 import io.gravitee.node.api.cache.CacheException;
+import io.gravitee.node.api.cache.CacheListener;
 import io.gravitee.node.api.cache.ValueMapper;
 import io.gravitee.node.vertx.client.redis.VertxRedisClientFactory;
 import io.gravitee.plugin.configurations.redis.RedisClientOptions;
@@ -29,18 +31,17 @@ import io.vertx.core.Vertx;
 import io.vertx.redis.client.RedisAPI;
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import lombok.CustomLog;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.*;
 import redis.embedded.RedisServer;
-import io.gravitee.node.api.cache.CacheListener;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
-import java.time.Instant;
 
 /**
  * @author Eric LELEU (eric.leleu at graviteesource.com)
@@ -178,6 +179,39 @@ public class RedisCacheTest {
     }
 
     @Test
+    void should_compute_a_value_it_cannot_read_as_absent() throws Exception {
+        Cache<String, String> cache = cacheManager.getOrCreateCache(
+            "format-change-compute",
+            CacheConfiguration.builder().build(),
+            new ValueMapper<String, String>() {
+                @Override
+                public String toCachedValue(String value) {
+                    return "v2:" + value;
+                }
+
+                @Override
+                public String toValue(String cachedValue) {
+                    if (!cachedValue.startsWith("v2:")) {
+                        throw new IllegalStateException("unknown format");
+                    }
+                    return cachedValue.substring(3);
+                }
+            }
+        );
+        final var entryKey = "format-change-compute" + RedisCache.SEPARATOR;
+
+        redisAPI.set(List.of(entryKey + "compute", "v1:old")).toCompletionStage().toCompletableFuture().get();
+        redisAPI.set(List.of(entryKey + "absent", "v1:old")).toCompletionStage().toCompletableFuture().get();
+        redisAPI.set(List.of(entryKey + "present", "v1:old")).toCompletionStage().toCompletableFuture().get();
+
+        assertThat(cache.compute("compute", (k, v) -> v == null ? "new" : v + "+1")).isEqualTo("new");
+        assertThat(cache.computeIfAbsent("absent", k -> "new")).isEqualTo("new");
+        assertThat(cache.computeIfPresent("present", (k, v) -> v + "+1")).isNull();
+        assertThat(cache.get("compute")).isEqualTo("new");
+        assertThat(cache.get("absent")).isEqualTo("new");
+    }
+
+    @Test
     void should_send_a_script_source_once_then_run_it_by_its_sha1() throws Exception {
         // An empty script cache, as on a node that never ran the script: the first call gets NOSCRIPT and sends the source
         redisAPI.script(List.of("FLUSH")).toCompletionStage().toCompletableFuture().get();
@@ -288,6 +322,115 @@ public class RedisCacheTest {
         testEmpty = redisCache.rxIsEmpty().test();
         testEmpty.await();
         testEmpty.assertValue(true);
+    }
+
+    @Test
+    void should_store_an_entry_under_the_cache_name() throws Exception {
+        redisCache.put("layout", "value");
+
+        assertThat(redisAPI.get("test" + RedisCache.SEPARATOR + "layout").toCompletionStage().toCompletableFuture().get().toString()).isEqualTo(
+            "value"
+        );
+    }
+
+    @Test
+    void should_not_support_size_values_and_entry_set() {
+        assertThatThrownBy(redisCache::size).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(redisCache::values).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(redisCache::entrySet).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void should_write_the_ttl_of_the_cache_to_redis() throws Exception {
+        Cache<String, String> cache = cacheManager.getOrCreateCache(
+            "cache-ttl",
+            CacheConfiguration.builder().timeToLiveInMs(5_000).build(),
+            IDENTITY
+        );
+        cache.put("key", "value");
+        cache.put("own-ttl", "value", 2, TimeUnit.SECONDS);
+
+        assertThat(pttl("cache-ttl.key")).isBetween(3_000L, 5_000L);
+        assertThat(pttl("cache-ttl.own-ttl")).isBetween(1L, 2_000L);
+    }
+
+    @Test
+    void should_write_the_idle_time_of_an_idle_only_cache_to_redis() throws Exception {
+        Cache<String, String> cache = cacheManager.getOrCreateCache(
+            "cache-idle",
+            CacheConfiguration.builder().timeToIdleInMs(5_000).build(),
+            IDENTITY
+        );
+        cache.put("key", "value");
+
+        assertThat(pttl("cache-idle.key")).isBetween(3_000L, 5_000L);
+    }
+
+    @Test
+    void should_write_the_ttl_of_a_computed_entry_to_redis() throws Exception {
+        Cache<String, String> cache = cacheManager.getOrCreateCache(
+            "compute-ttl",
+            CacheConfiguration.builder().timeToLiveInMs(10_000).build(),
+            IDENTITY
+        );
+        cache.compute("own-ttl", (k, v) -> "value", 3, TimeUnit.SECONDS);
+        cache.compute("cache-ttl", (k, v) -> "value");
+
+        assertThat(pttl("compute-ttl.own-ttl")).isBetween(1L, 3_000L);
+        assertThat(pttl("compute-ttl.cache-ttl")).isBetween(8_000L, 10_000L);
+    }
+
+    @Test
+    void should_write_the_idle_time_of_an_idle_only_cache_to_a_computed_entry() throws Exception {
+        Cache<String, String> cache = cacheManager.getOrCreateCache(
+            "compute-idle",
+            CacheConfiguration.builder().timeToIdleInMs(5_000).build(),
+            IDENTITY
+        );
+        cache.compute("compute", (k, v) -> "value");
+        cache.put("present", "value");
+        cache.rxComputeIfPresent("present", (k, v) -> "updated").blockingGet();
+
+        assertThat(pttl("compute-idle.compute")).isBetween(3_000L, 5_000L);
+        assertThat(pttl("compute-idle.present")).isBetween(3_000L, 5_000L);
+    }
+
+    @Test
+    void should_push_the_idle_expiry_back_when_compute_if_absent_finds_the_entry() throws Exception {
+        Cache<String, String> cache = cacheManager.getOrCreateCache(
+            "compute-idle-read",
+            CacheConfiguration.builder().timeToIdleInMs(5_000).build(),
+            IDENTITY
+        );
+        cache.put("present", "value");
+        redisAPI.pexpire(List.of("compute-idle-read.present", "1000")).toCompletionStage().toCompletableFuture().get();
+
+        assertThat(cache.computeIfAbsent("present", k -> "other")).isEqualTo("value");
+
+        assertThat(pttl("compute-idle-read.present")).isBetween(3_000L, 5_000L);
+    }
+
+    @Test
+    void should_push_an_entry_own_ttl_back_to_the_idle_time_when_read_in_an_idle_only_cache() throws Exception {
+        Cache<String, String> cache = cacheManager.getOrCreateCache(
+            "own-ttl-idle-read",
+            CacheConfiguration.builder().timeToIdleInMs(5_000).build(),
+            IDENTITY
+        );
+        cache.compute("key", (k, v) -> "value", 1, TimeUnit.SECONDS);
+        assertThat(pttl("own-ttl-idle-read.key")).isBetween(1L, 1_000L);
+
+        cache.get("key");
+
+        assertThat(pttl("own-ttl-idle-read.key")).isBetween(3_000L, 5_000L);
+    }
+
+    @Test
+    void should_write_no_expiry_to_redis_for_a_cache_built_without_configuration() throws Exception {
+        RedisCache<String> cache = new RedisCache<>("legacy", redisAPI, IDENTITY);
+        cache.put("key", "value");
+
+        assertThat(pttl("legacy.key")).isEqualTo(-1);
     }
 
     @Test
@@ -460,6 +603,7 @@ public class RedisCacheTest {
             });
     }
 
+    /** The entry's remaining time to live in Redis, in milliseconds: -1 when it has none, -2 when it does not exist. */
     public record Approval(String id, String status, Instant expiresAt, List<String> tags) {}
 
     @Test
@@ -537,7 +681,6 @@ public class RedisCacheTest {
         assertThat(typed).isSameAs(untyped);
     }
 
-    /** The entry's remaining time to live in Redis, in milliseconds: -1 when it has none, -2 when it does not exist. */
     private static long pttl(String redisKey) throws Exception {
         return redisAPI.pttl(redisKey).toCompletionStage().toCompletableFuture().get().toLong();
     }
