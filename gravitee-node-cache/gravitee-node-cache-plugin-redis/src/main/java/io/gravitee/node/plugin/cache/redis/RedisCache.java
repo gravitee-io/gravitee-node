@@ -131,6 +131,7 @@ public class RedisCache<V> implements Cache<String, V> {
     private final AtomicInteger pendingListenerEvents = new AtomicInteger();
     private final AtomicBoolean drainingListenerEvents = new AtomicBoolean();
     private final AtomicBoolean listenerBacklogReported = new AtomicBoolean();
+    private final AtomicBoolean unreadableValueReported = new AtomicBoolean();
 
     public RedisCache(String name, RedisAPI redisAPI, ValueMapper<V, String> mapper) {
         this(name, new CacheConfiguration(), redisAPI, mapper);
@@ -234,8 +235,8 @@ public class RedisCache<V> implements Cache<String, V> {
     public Maybe<V> rxGet(String key) {
         return Maybe.defer(() -> Maybe.fromCompletionStage(readRequest(key).toCompletionStage()))
             .flatMapSingle(this::throwExceptionOnError)
-            .map(response -> valueMapper.toValue(asString(response)))
-            .onErrorResumeNext(ex -> Maybe.error(new CacheException("Value cannot be read from cache", ex)));
+            .onErrorResumeNext(ex -> Maybe.error(new CacheException("Value cannot be read from cache", ex)))
+            .flatMap(response -> Maybe.fromOptional(readableValue(key, asString(response))));
     }
 
     private Future<Response> readRequest(String key) {
@@ -281,7 +282,7 @@ public class RedisCache<V> implements Cache<String, V> {
                 ).toCompletionStage()
             )
         )
-            .map(response -> replacedValue(key, response))
+            .map(response -> readableValue(key, asString(response)))
             .defaultIfEmpty(Optional.empty())
             .flatMapMaybe(oldValue -> {
                 notifyListeners(listener ->
@@ -482,13 +483,25 @@ public class RedisCache<V> implements Cache<String, V> {
 
     /**
      * A stored value this mapper cannot read (one written in another format, during a rolling upgrade for instance) is
-     * computed as absent, as put counts it. The compare-and-set still expects its cached form, so it is replaced safely.
+     * absent for every operation: get finds nothing, put and evict return no previous value, and compute writes over it as
+     * over an absent entry. Failing instead would leave the entry unusable until it expires. A compare-and-set still
+     * expects its cached form, so a compute replaces it only if nobody else changed it in the meantime.
      */
     private Optional<V> readableValue(String key, String cachedValue) {
         try {
             return Optional.ofNullable(valueMapper.toValue(cachedValue));
         } catch (Exception e) {
-            log.warn("Value of cache entry '{}' in cache '{}' cannot be read, computed as absent: {}", key, name, e.toString());
+            // Every read of such an entry fails the same way until it is written again: warn once, not on every read
+            if (!unreadableValueReported.getAndSet(true)) {
+                log.warn(
+                    "Value of cache entry '{}' in cache '{}' cannot be read, treated as absent; further ones are logged at debug level: {}",
+                    key,
+                    name,
+                    e.toString()
+                );
+            } else {
+                log.debug("Value of cache entry '{}' in cache '{}' cannot be read, treated as absent: {}", key, name, e.toString());
+            }
             return Optional.empty();
         }
     }
@@ -541,7 +554,7 @@ public class RedisCache<V> implements Cache<String, V> {
     @Override
     public Maybe<V> rxEvict(String key) {
         return Maybe.defer(() -> Maybe.fromCompletionStage(runScript(EVICT_SCRIPT, getRedisEntryKey(key)).toCompletionStage()))
-            .flatMap(response -> Maybe.fromOptional(replacedValue(key, response)))
+            .flatMap(response -> Maybe.fromOptional(readableValue(key, asString(response))))
             .doOnSuccess(value -> notifyListeners(listener -> listener.onEntryEvicted(key, value)))
             .onErrorResumeNext(ex -> Maybe.error(new CacheException("Unable to remove cache Entry", ex)));
     }
@@ -601,20 +614,6 @@ public class RedisCache<V> implements Cache<String, V> {
         }
         long idleInMs = configuration.getTimeToIdleInMs();
         return ttlInMs > 0 ? Math.min(ttlInMs, idleInMs) : idleInMs;
-    }
-
-    /**
-     * The value a put replaced or an evict removed. The write has already happened when it is read, so a value this
-     * mapper cannot read (one written in another format, during a rolling upgrade for instance) is counted as absent
-     * rather than failing an operation that succeeded.
-     */
-    private Optional<V> replacedValue(String key, Response response) {
-        try {
-            return Optional.ofNullable(valueMapper.toValue(asString(response)));
-        } catch (Exception e) {
-            log.warn("Previous value of cache entry '{}' in cache '{}' cannot be read, counted as absent: {}", key, name, e.toString());
-            return Optional.empty();
-        }
     }
 
     /**
