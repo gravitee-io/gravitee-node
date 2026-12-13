@@ -35,15 +35,29 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import lombok.CustomLog;
 
 /**
+ * Listeners are notified asynchronously, so a slow or failing listener never delays or fails the caller. Each cache delivers
+ * its events one at a time, in the order Redis answered the writes; concurrent writers on one key may be answered in another
+ * order than Redis applied them. A slow listener delays the events of its own cache only, and events beyond
+ * {@value #MAX_PENDING_LISTENER_EVENTS} waiting ones are dropped with a warning. Listeners hear of the writes made through this
+ * cache instance only, not of those made by other nodes, and are never told of expired entries: Redis does not report them
+ * without keyspace notifications.
+ *
  * @author Guillaume LAMIRAND (guillaume.lamirand at graviteesource.com)
  * @author GraviteeSource Team
  */
@@ -51,6 +65,15 @@ import lombok.CustomLog;
 public class RedisCache<V> implements Cache<String, V> {
 
     public static final String SEPARATOR = ".";
+
+    static final int MAX_PENDING_LISTENER_EVENTS = 10_000;
+
+    /** Threads shared by every cache; each cache drains its own queue on one of them at a time. */
+    private static final ExecutorService LISTENER_THREADS = Executors.newCachedThreadPool(runnable -> {
+        Thread thread = new Thread(runnable, "gio-cache-redis-listeners");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     /**
      * Write the value and return the previous one in a single, atomic step.
@@ -103,12 +126,28 @@ public class RedisCache<V> implements Cache<String, V> {
     private final ValueMapper<V, String> valueMapper;
     private final RedisAPI redisAPI;
     private final Map<String, CacheListener<String, V>> cacheListeners = new ConcurrentHashMap<>();
+    private final int maxPendingListenerEvents;
+    private final Queue<Consumer<CacheListener<String, V>>> listenerEvents = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger pendingListenerEvents = new AtomicInteger();
+    private final AtomicBoolean drainingListenerEvents = new AtomicBoolean();
+    private final AtomicBoolean listenerBacklogReported = new AtomicBoolean();
 
     public RedisCache(String name, RedisAPI redisAPI, ValueMapper<V, String> mapper) {
         this(name, new CacheConfiguration(), redisAPI, mapper);
     }
 
     public RedisCache(String name, CacheConfiguration configuration, RedisAPI redisAPI, ValueMapper<V, String> mapper) {
+        this(name, configuration, redisAPI, mapper, MAX_PENDING_LISTENER_EVENTS);
+    }
+
+    RedisCache(
+        String name,
+        CacheConfiguration configuration,
+        RedisAPI redisAPI,
+        ValueMapper<V, String> mapper,
+        int maxPendingListenerEvents
+    ) {
+        this.maxPendingListenerEvents = maxPendingListenerEvents;
         this.name = name;
         this.configuration = configuration;
         this.redisAPI = redisAPI;
@@ -240,7 +279,7 @@ public class RedisCache<V> implements Cache<String, V> {
             .map(response -> replacedValue(key, response))
             .defaultIfEmpty(Optional.empty())
             .flatMapMaybe(oldValue -> {
-                this.cacheListeners.values().forEach(listener ->
+                notifyListeners(listener ->
                     oldValue.ifPresentOrElse(old -> listener.onEntryUpdated(key, old, value), () -> listener.onEntryAdded(key, value))
                 );
                 return Maybe.fromOptional(oldValue);
@@ -478,7 +517,7 @@ public class RedisCache<V> implements Cache<String, V> {
     }
 
     private void notifyComputed(String key, V oldValue, V newValue) {
-        this.cacheListeners.values().forEach(listener -> {
+        notifyListeners(listener -> {
             if (newValue == null) {
                 listener.onEntryEvicted(key, oldValue);
             } else if (oldValue == null) {
@@ -498,7 +537,7 @@ public class RedisCache<V> implements Cache<String, V> {
     public Maybe<V> rxEvict(String key) {
         return Maybe.fromCompletionStage(runScript(EVICT_SCRIPT, getRedisEntryKey(key)).toCompletionStage())
             .flatMap(response -> Maybe.fromOptional(replacedValue(key, response)))
-            .doOnSuccess(value -> this.cacheListeners.values().forEach(listener -> listener.onEntryEvicted(key, value)))
+            .doOnSuccess(value -> notifyListeners(listener -> listener.onEntryEvicted(key, value)))
             .onErrorResumeNext(ex -> Maybe.error(new CacheException("Unable to remove cache Entry", ex)));
     }
 
@@ -615,6 +654,56 @@ public class RedisCache<V> implements Cache<String, V> {
         private LuaScript(String source) {
             this.source = source;
         }
+    }
+
+    private void notifyListeners(Consumer<CacheListener<String, V>> event) {
+        if (cacheListeners.isEmpty()) {
+            return;
+        }
+        if (pendingListenerEvents.incrementAndGet() > maxPendingListenerEvents) {
+            pendingListenerEvents.decrementAndGet();
+            if (!listenerBacklogReported.getAndSet(true)) {
+                log.warn("Listeners of cache [{}] are too slow: dropping events beyond {} waiting", name, maxPendingListenerEvents);
+            }
+            return;
+        }
+        listenerEvents.add(event);
+        if (drainingListenerEvents.compareAndSet(false, true)) {
+            LISTENER_THREADS.execute(this::drainListenerEvents);
+        }
+    }
+
+    private void drainListenerEvents() {
+        try {
+            Consumer<CacheListener<String, V>> event;
+            while ((event = listenerEvents.poll()) != null) {
+                pendingListenerEvents.decrementAndGet();
+                deliver(event);
+            }
+            listenerBacklogReported.set(false);
+        } finally {
+            // Cleared even when an error escapes, so that the next write still schedules a drain. An event queued after the last
+            // poll but before the flag was cleared, or left by such an error, is drained now rather than at the next write.
+            drainingListenerEvents.set(false);
+            if (!listenerEvents.isEmpty() && drainingListenerEvents.compareAndSet(false, true)) {
+                LISTENER_THREADS.execute(this::drainListenerEvents);
+            }
+        }
+    }
+
+    private void deliver(Consumer<CacheListener<String, V>> event) {
+        cacheListeners
+            .values()
+            .forEach(listener -> {
+                try {
+                    event.accept(listener);
+                } catch (OutOfMemoryError e) {
+                    throw e;
+                } catch (Throwable e) {
+                    // An error from one listener, such as a class missing after its plugin was reloaded, must not stop the others
+                    log.warn("A listener of cache [{}] failed", name, e);
+                }
+            });
     }
 
     private static String asString(Response response) {
