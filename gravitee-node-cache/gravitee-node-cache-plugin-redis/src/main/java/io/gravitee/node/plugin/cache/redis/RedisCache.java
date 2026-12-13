@@ -180,7 +180,7 @@ public class RedisCache<V> implements Cache<String, V> {
 
     @Override
     public Flowable<String> rxKeys() {
-        return Single.fromCompletionStage(this.redisAPI.keys(getRedisEntryKey("*")).toCompletionStage())
+        return Single.defer(() -> Single.fromCompletionStage(this.redisAPI.keys(getRedisEntryKey("*")).toCompletionStage()))
             .flatMap(this::throwExceptionOnError)
             .flattenStreamAsFlowable(Response::stream)
             .map(response -> response.toString(StandardCharsets.UTF_8).replace(getRedisEntryKey(""), ""))
@@ -219,7 +219,7 @@ public class RedisCache<V> implements Cache<String, V> {
 
     @Override
     public Single<Boolean> rxContainsKey(String key) {
-        return Single.fromCompletionStage(this.redisAPI.exists(List.of(getRedisEntryKey(key))).toCompletionStage())
+        return Single.defer(() -> Single.fromCompletionStage(this.redisAPI.exists(List.of(getRedisEntryKey(key))).toCompletionStage()))
             .flatMap(this::throwExceptionOnError)
             .map(resp -> resp.toInteger() > 0)
             .onErrorResumeNext(ex -> Single.error(new CacheException("Key existence cannot be tested from cache", ex)));
@@ -232,13 +232,16 @@ public class RedisCache<V> implements Cache<String, V> {
 
     @Override
     public Maybe<V> rxGet(String key) {
-        final var request = refreshesOnRead()
-            ? runScript(GET_SCRIPT, getRedisEntryKey(key), Long.toString(configuration.getTimeToIdleInMs()))
-            : this.redisAPI.get(getRedisEntryKey(key));
-        return Maybe.fromCompletionStage(request.toCompletionStage())
+        return Maybe.defer(() -> Maybe.fromCompletionStage(readRequest(key).toCompletionStage()))
             .flatMapSingle(this::throwExceptionOnError)
             .map(response -> valueMapper.toValue(asString(response)))
             .onErrorResumeNext(ex -> Maybe.error(new CacheException("Value cannot be read from cache", ex)));
+    }
+
+    private Future<Response> readRequest(String key) {
+        return refreshesOnRead()
+            ? runScript(GET_SCRIPT, getRedisEntryKey(key), Long.toString(configuration.getTimeToIdleInMs()))
+            : this.redisAPI.get(getRedisEntryKey(key));
     }
 
     @Override
@@ -268,13 +271,15 @@ public class RedisCache<V> implements Cache<String, V> {
         } catch (IllegalArgumentException e) {
             return Maybe.error(e);
         }
-        return Maybe.fromCompletionStage(
-            runScript(
-                PUT_SCRIPT,
-                getRedisEntryKey(key),
-                valueMapper.toCachedValue(value),
-                Long.toString(effectiveTtlInMs)
-            ).toCompletionStage()
+        return Maybe.defer(() ->
+            Maybe.fromCompletionStage(
+                runScript(
+                    PUT_SCRIPT,
+                    getRedisEntryKey(key),
+                    valueMapper.toCachedValue(value),
+                    Long.toString(effectiveTtlInMs)
+                ).toCompletionStage()
+            )
         )
             .map(response -> replacedValue(key, response))
             .defaultIfEmpty(Optional.empty())
@@ -535,7 +540,7 @@ public class RedisCache<V> implements Cache<String, V> {
 
     @Override
     public Maybe<V> rxEvict(String key) {
-        return Maybe.fromCompletionStage(runScript(EVICT_SCRIPT, getRedisEntryKey(key)).toCompletionStage())
+        return Maybe.defer(() -> Maybe.fromCompletionStage(runScript(EVICT_SCRIPT, getRedisEntryKey(key)).toCompletionStage()))
             .flatMap(response -> Maybe.fromOptional(replacedValue(key, response)))
             .doOnSuccess(value -> notifyListeners(listener -> listener.onEntryEvicted(key, value)))
             .onErrorResumeNext(ex -> Maybe.error(new CacheException("Unable to remove cache Entry", ex)));

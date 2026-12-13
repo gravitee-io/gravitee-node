@@ -23,8 +23,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import io.gravitee.node.api.cache.Cache;
 import io.gravitee.node.api.cache.CacheConfiguration;
 import io.gravitee.node.api.cache.CacheListener;
+import io.reactivex.rxjava3.core.Completable;
 import io.reactivex.rxjava3.core.Flowable;
 import io.reactivex.rxjava3.core.Maybe;
+import io.reactivex.rxjava3.core.Single;
 import io.reactivex.rxjava3.schedulers.Schedulers;
 import java.util.List;
 import java.util.Map;
@@ -67,6 +69,14 @@ public abstract class AbstractCacheContractTest {
      * test is skipped and the implementation's own tests assert what a read does.
      */
     protected boolean keepsOwnTtlWhenReadInIdleCache() {
+        return true;
+    }
+
+    /**
+     * Whether the cache supports {@code size}, {@code values} and {@code entrySet}. When it does not, their tests are skipped
+     * and the implementation's own tests assert the refusal.
+     */
+    protected boolean supportsSizeAndValues() {
         return true;
     }
 
@@ -177,6 +187,86 @@ public abstract class AbstractCacheContractTest {
 
             assertThat(cache.isEmpty()).isTrue();
             assertThat(cache.get("k1")).isNull();
+        }
+    }
+
+    @Nested
+    class Subscription {
+
+        @Test
+        void should_read_when_subscribed_not_when_built() {
+            Cache<String, String> cache = newCache();
+            Maybe<String> get = cache.rxGet(KEY);
+            Single<Boolean> containsKey = cache.rxContainsKey(KEY);
+            Single<List<String>> keys = cache.rxKeys().toList();
+            Single<Boolean> isEmpty = cache.rxIsEmpty();
+
+            cache.put(KEY, "a");
+
+            get.test().awaitDone(5, TimeUnit.SECONDS).assertValue("a");
+            containsKey.test().awaitDone(5, TimeUnit.SECONDS).assertValue(true);
+            keys.test().awaitDone(5, TimeUnit.SECONDS).assertValue(List.of(KEY));
+            isEmpty.test().awaitDone(5, TimeUnit.SECONDS).assertValue(false);
+        }
+
+        @Test
+        void should_list_values_and_entries_when_subscribed_not_when_built() {
+            assumeTrue(supportsSizeAndValues());
+            Cache<String, String> cache = newCache();
+            Single<List<String>> values = cache.rxValues().toList();
+            Single<List<Map.Entry<String, String>>> entries = cache.rxEntrySet().toList();
+            Single<Integer> size = cache.rxSize();
+
+            cache.put(KEY, "a");
+
+            values.test().awaitDone(5, TimeUnit.SECONDS).assertValue(List.of("a"));
+            entries.test().awaitDone(5, TimeUnit.SECONDS).assertValue(List.of(Map.entry(KEY, "a")));
+            size.test().awaitDone(5, TimeUnit.SECONDS).assertValue(1);
+        }
+
+        @Test
+        void should_read_again_on_each_subscription() {
+            Cache<String, String> cache = newCache();
+            Maybe<String> get = cache.rxGet(KEY);
+
+            cache.put(KEY, "a");
+            get.test().awaitDone(5, TimeUnit.SECONDS).assertValue("a");
+            cache.put(KEY, "b");
+            get.test().awaitDone(5, TimeUnit.SECONDS).assertValue("b");
+            cache.evict(KEY);
+            get.test().awaitDone(5, TimeUnit.SECONDS).assertComplete().assertNoValues();
+        }
+
+        @Test
+        void should_write_when_subscribed_not_when_built() throws InterruptedException {
+            Cache<String, String> cache = newCache();
+            Maybe<String> put = cache.rxPut("k1", "v1");
+            Maybe<String> putWithTtl = cache.rxPut("k2", "v2", 10, TimeUnit.SECONDS);
+            Completable putAll = cache.rxPutAll(Map.of("k3", "v3"));
+
+            Thread.sleep(300);
+            assertThat(cache.isEmpty()).isTrue();
+
+            put.test().awaitDone(5, TimeUnit.SECONDS).assertComplete();
+            putWithTtl.test().awaitDone(5, TimeUnit.SECONDS).assertComplete();
+            putAll.test().awaitDone(5, TimeUnit.SECONDS).assertComplete();
+            assertThat(cache.keys()).containsExactlyInAnyOrder("k1", "k2", "k3");
+        }
+
+        @Test
+        void should_remove_when_subscribed_not_when_built() throws InterruptedException {
+            Cache<String, String> cache = newCache();
+            cache.put(KEY, "a");
+            Maybe<String> evict = cache.rxEvict(KEY);
+            Completable clear = cache.rxClear();
+
+            Thread.sleep(300);
+            assertThat(cache.get(KEY)).isEqualTo("a");
+
+            evict.test().awaitDone(5, TimeUnit.SECONDS).assertValue("a");
+            cache.put("k2", "v2");
+            clear.test().awaitDone(5, TimeUnit.SECONDS).assertComplete();
+            assertThat(cache.isEmpty()).isTrue();
         }
     }
 

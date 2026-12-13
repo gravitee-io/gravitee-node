@@ -60,7 +60,7 @@ public interface Cache<K, V> {
      * @return a <code>Flowable</code> containing all the values in the cache.
      */
     default Flowable<V> rxValues() {
-        return Flowable.fromIterable(this.values()).subscribeOn(Schedulers.io());
+        return Flowable.defer(() -> Flowable.fromIterable(this.values())).subscribeOn(Schedulers.io());
     }
 
     /**
@@ -76,7 +76,7 @@ public interface Cache<K, V> {
      * @return a <code>Flowable</code> containing all the keys in the cache.
      */
     default Flowable<K> rxKeys() {
-        return Flowable.fromIterable(this.keys()).subscribeOn(Schedulers.io());
+        return Flowable.defer(() -> Flowable.fromIterable(this.keys())).subscribeOn(Schedulers.io());
     }
 
     /**
@@ -92,7 +92,7 @@ public interface Cache<K, V> {
      * @return a <code>Flowable</code> containing all the entries in the cache.
      */
     default Flowable<Map.Entry<K, V>> rxEntrySet() {
-        return Flowable.fromIterable(this.entrySet()).subscribeOn(Schedulers.io());
+        return Flowable.defer(() -> Flowable.fromIterable(this.entrySet())).subscribeOn(Schedulers.io());
     }
 
     /**
