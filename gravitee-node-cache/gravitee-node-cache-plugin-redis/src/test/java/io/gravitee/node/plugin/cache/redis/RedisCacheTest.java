@@ -40,6 +40,7 @@ import redis.embedded.RedisServer;
 import io.gravitee.node.api.cache.CacheListener;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.time.Instant;
 
 /**
  * @author Eric LELEU (eric.leleu at graviteesource.com)
@@ -457,6 +458,85 @@ public class RedisCacheTest {
                 assertThat(added).containsExactly("first", "second");
                 assertThat(afterError).containsExactly("second");
             });
+    }
+
+    public record Approval(String id, String status, Instant expiresAt, List<String> tags) {}
+
+    @Test
+    void should_create_a_cache_storing_values_of_the_given_type_as_json() throws Exception {
+        Cache<String, Approval> cache = cacheManager.getOrCreateCache("approvals", CacheConfiguration.builder().build(), Approval.class);
+        Approval approval = new Approval("ap_1", "PENDING", Instant.parse("2026-10-20T21:23:24.057819Z"), List.of("a"));
+
+        cache.put("ap_1", approval);
+
+        assertThat(cache.get("ap_1")).isEqualTo(approval);
+        String stored = redisAPI.get("approvals.ap_1").toCompletionStage().toCompletableFuture().get().toString();
+        assertThat(stored).isEqualTo(
+            "{\"id\":\"ap_1\",\"status\":\"PENDING\",\"expiresAt\":\"2026-10-20T21:23:24.057819Z\",\"tags\":[\"a\"]}"
+        );
+    }
+
+    @Test
+    void should_compute_on_a_typed_cache() {
+        Cache<String, Approval> cache = cacheManager.getOrCreateCache("typed-compute", CacheConfiguration.builder().build(), Approval.class);
+        Approval pending = new Approval("ap_2", "PENDING", Instant.EPOCH, List.of());
+        cache.put("ap_2", pending);
+
+        Approval approved = cache.computeIfPresent("ap_2", (k, current) ->
+            current.equals(pending) ? new Approval(current.id(), "APPROVED", current.expiresAt(), current.tags()) : current
+        );
+
+        assertThat(approved.status()).isEqualTo("APPROVED");
+        assertThat(cache.get("ap_2")).isEqualTo(approved);
+    }
+
+    @Test
+    void should_read_values_written_with_fields_the_type_does_not_know() throws Exception {
+        Cache<String, Approval> cache = cacheManager.getOrCreateCache(
+            "typed-unknown-fields",
+            CacheConfiguration.builder().build(),
+            Approval.class
+        );
+        redisAPI
+            .set(List.of("typed-unknown-fields.ap_3", "{\"id\":\"ap_3\",\"status\":\"PENDING\",\"addedByANewerNode\":1}"))
+            .toCompletionStage()
+            .toCompletableFuture()
+            .get();
+
+        assertThat(cache.get("ap_3")).isEqualTo(new Approval("ap_3", "PENDING", null, null));
+    }
+
+    @Test
+    void should_fail_reading_a_value_that_is_not_json_of_the_type() throws Exception {
+        Cache<String, Approval> cache = cacheManager.getOrCreateCache("typed-corrupted", CacheConfiguration.builder().build(), Approval.class);
+        redisAPI.set(List.of("typed-corrupted.ap_4", "not json")).toCompletionStage().toCompletableFuture().get();
+
+        cache.rxGet("ap_4").test().awaitDone(5, TimeUnit.SECONDS).assertError(CacheException.class);
+    }
+
+    @Test
+    void should_honour_the_configuration_of_a_typed_cache() throws Exception {
+        Cache<String, Approval> cache = cacheManager.getOrCreateCache(
+            "typed-ttl",
+            CacheConfiguration.builder().timeToLiveInMs(5_000).build(),
+            Approval.class
+        );
+        cache.put("ap_5", new Approval("ap_5", "PENDING", null, null));
+
+        assertThat(pttl("typed-ttl.ap_5")).isBetween(3_000L, 5_000L);
+    }
+
+    @Test
+    void should_return_the_existing_cache_of_that_name_whatever_the_overload() {
+        Cache<String, String> untyped = cacheManager.getOrCreateCache("shared-name", IDENTITY);
+        Cache<String, String> typed = cacheManager.getOrCreateCache("shared-name", CacheConfiguration.builder().build(), String.class);
+
+        assertThat(typed).isSameAs(untyped);
+    }
+
+    /** The entry's remaining time to live in Redis, in milliseconds: -1 when it has none, -2 when it does not exist. */
+    private static long pttl(String redisKey) throws Exception {
+        return redisAPI.pttl(redisKey).toCompletionStage().toCompletableFuture().get().toLong();
     }
 
     @AfterAll
