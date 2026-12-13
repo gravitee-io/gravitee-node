@@ -507,11 +507,14 @@ public class RedisCacheTest {
     }
 
     @Test
-    void should_fail_reading_a_value_that_is_not_json_of_the_type() throws Exception {
+    void should_treat_a_value_that_is_not_json_of_the_type_as_absent() throws Exception {
         Cache<String, Approval> cache = cacheManager.getOrCreateCache("typed-corrupted", CacheConfiguration.builder().build(), Approval.class);
         redisAPI.set(List.of("typed-corrupted.ap_4", "not json")).toCompletionStage().toCompletableFuture().get();
+        Approval fresh = new Approval("ap_4", "PENDING", null, null);
 
-        cache.rxGet("ap_4").test().awaitDone(5, TimeUnit.SECONDS).assertError(CacheException.class);
+        cache.rxGet("ap_4").test().awaitDone(5, TimeUnit.SECONDS).assertNoErrors().assertNoValues();
+        assertThat(cache.computeIfAbsent("ap_4", k -> fresh)).isEqualTo(fresh);
+        assertThat(cache.get("ap_4")).isEqualTo(fresh);
     }
 
     @Test
