@@ -1,3 +1,20 @@
+# [9.27.0](https://github.com/gravitee-io/gravitee-node/compare/9.26.0...9.27.0) (2026-12-14)
+
+
+### Bug Fixes
+
+* **cache:** return the previous value atomically on an in-memory put ([b621d01](https://github.com/gravitee-io/gravitee-node/commit/b621d0102078ac154f1b72e27c4d849975964ab9))
+* **cache:** send cache commands on subscription ([bf582a6](https://github.com/gravitee-io/gravitee-node/commit/bf582a6ac38a46475307bf7bf33605c567fcc101))
+* **cache:** stop reporting an in-memory compute that returns null as an update ([c00cae0](https://github.com/gravitee-io/gravitee-node/commit/c00cae048e1dab414d4a7b3151a769a688267422))
+* **cache:** treat a Redis value the mapper cannot read as absent ([da91021](https://github.com/gravitee-io/gravitee-node/commit/da91021de2ad49d76acd0ddbd48cecbfb2f17e24))
+
+
+### Features
+
+* **cache:** create a cache from its value type ([95b7b6f](https://github.com/gravitee-io/gravitee-node/commit/95b7b6f9f24968ec9c18e3f0c58b557235150b5e))
+* **cache:** notify Redis cache listeners asynchronously ([3cc9564](https://github.com/gravitee-io/gravitee-node/commit/3cc95647e299e587aea7dfada85e2856029b547a))
+* **cache:** support compute on Redis and compute with a time to live ([e1782b6](https://github.com/gravitee-io/gravitee-node/commit/e1782b6f6d51e44429b9aa35346d584cb791f8b6))
+
 # [9.26.0](https://github.com/gravitee-io/gravitee-node/compare/9.25.0...9.26.0) (2026-12-11)
 
 
