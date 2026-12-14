@@ -1,3 +1,21 @@
+# [10.0.0-alpha.4](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.3...10.0.0-alpha.4) (2026-12-14)
+
+
+### Bug Fixes
+
+* **cache:** return the previous value atomically on an in-memory put ([039f709](https://github.com/gravitee-io/gravitee-node/commit/039f7099db70c1d089e21c15d004e6ce701dbdbd))
+* **cache:** send cache commands on subscription ([3544a75](https://github.com/gravitee-io/gravitee-node/commit/3544a751f4b995cfc998358ee23ea920bf25c843))
+* **cache:** stop reporting an in-memory compute that returns null as an update ([372bea9](https://github.com/gravitee-io/gravitee-node/commit/372bea928037bdacf323ba26e4717e4dd0136156))
+* **cache:** treat a Redis value the mapper cannot read as absent ([d2b3b81](https://github.com/gravitee-io/gravitee-node/commit/d2b3b81b9dfe97fd0d0205dd25a8a94358129325))
+
+
+### Features
+
+* **cache:** create a cache from its value type ([c3bab41](https://github.com/gravitee-io/gravitee-node/commit/c3bab41a8637281c24e932408f28f0604ab77635))
+* **cache:** notify Redis cache listeners asynchronously ([afd317f](https://github.com/gravitee-io/gravitee-node/commit/afd317f16a700e9aef14baea164b1b7bab59da77))
+* **cache:** support compute on Redis and compute with a time to live ([15bafbe](https://github.com/gravitee-io/gravitee-node/commit/15bafbe8c3a8645b29f6645d594d17a03226eab0))
+* **opentelemetry:** mask only the redact named group of a redaction value pattern ([b884f5a](https://github.com/gravitee-io/gravitee-node/commit/b884f5af9cb158be4da4c6a18420eaca137c3e27))
+
 # [10.0.0-alpha.3](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.2...10.0.0-alpha.3) (2026-12-11)
 
 
