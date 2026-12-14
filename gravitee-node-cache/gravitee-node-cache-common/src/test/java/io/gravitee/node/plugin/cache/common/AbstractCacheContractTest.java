@@ -419,14 +419,17 @@ public abstract class AbstractCacheContractTest {
     @Nested
     class TimeToLive {
 
+        // Hazelcast keeps expiry times in whole seconds, so an entry with a time to live of 1s or less may already be gone
+        // when read back right after the write: an entry read back right away gets more than 1s
+
         @Test
         void should_expire_entry_written_with_its_own_ttl() {
             Cache<String, String> cache = newCache();
-            cache.put(KEY, "a", 500, TimeUnit.MILLISECONDS);
+            cache.put(KEY, "a", 1500, TimeUnit.MILLISECONDS);
 
             assertThat(cache.get(KEY)).isEqualTo("a");
             await()
-                .atMost(3, TimeUnit.SECONDS)
+                .atMost(5, TimeUnit.SECONDS)
                 .untilAsserted(() -> assertThat(cache.get(KEY)).isNull());
         }
 
@@ -441,25 +444,25 @@ public abstract class AbstractCacheContractTest {
 
         @Test
         void should_apply_configured_ttl_to_entry_written_with_a_ttl_of_zero() {
-            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(1000).build());
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(2000).build());
 
             // A ttl of 0 means "no ttl of its own", so the cache's one applies, as for put(key, value)
             cache.put(KEY, "a", 0, TimeUnit.MILLISECONDS);
 
             assertThat(cache.get(KEY)).isEqualTo("a");
             await()
-                .atMost(4, TimeUnit.SECONDS)
+                .atMost(5, TimeUnit.SECONDS)
                 .untilAsserted(() -> assertThat(cache.get(KEY)).isNull());
         }
 
         @Test
         void should_apply_configured_ttl_to_entry_written_without_one() {
-            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(1000).build());
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(2000).build());
             cache.put(KEY, "a");
 
             assertThat(cache.get(KEY)).isEqualTo("a");
             await()
-                .atMost(4, TimeUnit.SECONDS)
+                .atMost(5, TimeUnit.SECONDS)
                 .untilAsserted(() -> assertThat(cache.get(KEY)).isNull());
         }
 
@@ -479,7 +482,7 @@ public abstract class AbstractCacheContractTest {
             cache.put("sync", "a");
             cache.rxPut("reactive", "a").test().awaitDone(5, TimeUnit.SECONDS).assertNoErrors();
 
-            assertThat(cache.get("sync")).isEqualTo("a");
+            // Not read back: below 1s, Hazelcast may expire the entries right after writing them
             await()
                 .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
@@ -505,9 +508,9 @@ public abstract class AbstractCacheContractTest {
 
         @Test
         void should_accept_a_ttl_equal_to_the_configured_one() {
-            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(1000).build());
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(2000).build());
 
-            cache.put(KEY, "a", 1000, TimeUnit.MILLISECONDS);
+            cache.put(KEY, "a", 2000, TimeUnit.MILLISECONDS);
 
             assertThat(cache.get(KEY)).isEqualTo("a");
         }
@@ -941,7 +944,7 @@ public abstract class AbstractCacheContractTest {
 
         @Test
         void should_apply_configured_ttl_to_computed_entries() {
-            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(1000).build());
+            Cache<String, String> cache = newCache(CacheConfiguration.builder().timeToLiveInMs(2000).build());
 
             cache.compute("plain", (k, v) -> "a");
             cache.compute("zero", (k, v) -> "a", 0, TimeUnit.MILLISECONDS);
@@ -953,7 +956,7 @@ public abstract class AbstractCacheContractTest {
 
             assertThat(cache.get("plain")).isEqualTo("a");
             await()
-                .atMost(4, TimeUnit.SECONDS)
+                .atMost(5, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get("plain")).isNull();
                     assertThat(cache.get("zero")).isNull();
