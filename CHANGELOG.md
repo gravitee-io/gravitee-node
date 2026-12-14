@@ -1,3 +1,10 @@
+# [9.28.0](https://github.com/gravitee-io/gravitee-node/compare/9.27.0...9.28.0) (2026-12-14)
+
+
+### Features
+
+* **opentelemetry:** mask only the redact named group of a redaction value pattern ([97cc937](https://github.com/gravitee-io/gravitee-node/commit/97cc937017a586f073076685f159777f5981a8fb))
+
 # [9.27.0](https://github.com/gravitee-io/gravitee-node/compare/9.26.0...9.27.0) (2026-12-14)
 
 
