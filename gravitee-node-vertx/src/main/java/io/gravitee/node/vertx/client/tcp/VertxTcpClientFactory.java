@@ -42,7 +42,7 @@ public class VertxTcpClientFactory {
         return vertx.createNetClient(createNetClientOptions());
     }
 
-    private NetClientOptions createNetClientOptions() {
+    NetClientOptions createNetClientOptions() {
         var clientOptions = new NetClientOptions().setMetricsName("tcp-client");
         clientOptions
             .setConnectTimeout(tcpOptions.getConnectTimeout())
@@ -99,30 +99,34 @@ public class VertxTcpClientFactory {
     }
 
     private void configureSsl(final NetClientOptions clientOptions) {
-        clientOptions.setSsl(tcpTarget.isSecured());
-        if (sslOptions != null) {
-            // FIXME: we should avoid using APIM property at node level.
-            sslOptions.setOpenSsl(
-                Boolean.TRUE.equals(nodeConfiguration.getProperty(TCP_SSL_OPENSSL_CONFIGURATION, Boolean.class, sslOptions.isOpenSsl()))
-            );
-            try {
-                configureSslClientOption(clientOptions, sslOptions);
-            } catch (KeyStore.KeyStoreCertOptionsException | TrustStore.TrustOptionsException e) {
-                throw new IllegalArgumentException(e.getMessage() + " for " + tcpTarget);
-            }
+        final boolean secured = tcpTarget != null && tcpTarget.isSecured();
+        clientOptions.setSsl(secured);
+        if (!secured && sslOptions == null) {
+            return;
+        }
+        final SslOptions effectiveSslOptions = sslOptions != null ? sslOptions : new SslOptions();
+        // FIXME: we should avoid using APIM property at node level.
+        effectiveSslOptions.setOpenSsl(
+            Boolean.TRUE.equals(
+                nodeConfiguration.getProperty(TCP_SSL_OPENSSL_CONFIGURATION, Boolean.class, effectiveSslOptions.isOpenSsl())
+            )
+        );
+        try {
+            applySslClientOption(clientOptions, effectiveSslOptions);
+        } catch (KeyStore.KeyStoreCertOptionsException | TrustStore.TrustOptionsException e) {
+            throw new IllegalArgumentException(e.getMessage() + " for " + tcpTarget);
         }
     }
 
     public static void configureSslClientOption(NetClientOptions clientOptions, SslOptions sslOptions)
         throws KeyStore.KeyStoreCertOptionsException, TrustStore.TrustOptionsException {
-        clientOptions.setSslEngineOptions(SslEngineOptionsFactory.create(sslOptions.isOpenSsl(), sslOptions.getNamedGroups()));
+        applySslClientOption(clientOptions, sslOptions != null ? sslOptions : new SslOptions());
+    }
 
-        String hostnameVerificationAlgorithm = sslOptions.getHostnameVerificationAlgorithm();
-        if (sslOptions.isTrustAll() || hostnameVerificationAlgorithm == null || "NONE".equalsIgnoreCase(hostnameVerificationAlgorithm)) {
-            clientOptions.setHostnameVerificationAlgorithm("");
-        } else {
-            clientOptions.setHostnameVerificationAlgorithm(hostnameVerificationAlgorithm);
-        }
+    private static void applySslClientOption(NetClientOptions clientOptions, SslOptions sslOptions)
+        throws KeyStore.KeyStoreCertOptionsException, TrustStore.TrustOptionsException {
+        clientOptions.setSslEngineOptions(SslEngineOptionsFactory.create(sslOptions.isOpenSsl(), sslOptions.getNamedGroups()));
+        clientOptions.setHostnameVerificationAlgorithm(sslOptions.effectiveHostnameVerificationAlgorithm());
 
         if (sslOptions.isTrustAll()) {
             TrustAllTrustOptions.applyTo(clientOptions);
