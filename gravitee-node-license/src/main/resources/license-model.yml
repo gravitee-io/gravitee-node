@@ -159,6 +159,10 @@ packs:
         features:
             - oem-customization # not a plugin. Feature is in the UI
 
+    branded-sender:
+        features:
+            - apim-branded-sender # not a plugin. Read by the UI and the Management API
+
     native-kafka:
         features:
             - apim-native-kafka-console # not used anymore
