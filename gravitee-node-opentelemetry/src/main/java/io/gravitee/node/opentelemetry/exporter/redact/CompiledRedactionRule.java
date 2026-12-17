@@ -116,6 +116,11 @@ final class CompiledRedactionRule {
     }
 
     boolean shouldRedact(String attributeKey, String attributeValue) {
+        return shouldRedact(attributeKey, attributeValue, attributeValue);
+    }
+
+    /** @param readableValue the same value, as the value pattern reads it */
+    boolean shouldRedact(String attributeKey, String attributeValue, CharSequence readableValue) {
         if (!keyPattern.matcher(attributeKey).matches()) {
             return false;
         }
@@ -125,22 +130,23 @@ final class CompiledRedactionRule {
         if (attributeValue == null) {
             return false;
         }
-        return valuePattern.matcher(attributeValue).find();
+        return valuePattern.matcher(readableValue).find();
     }
 
     boolean redactsGroupOnly() {
         return redactsGroupOnly;
     }
 
-    String applyRedaction(String value) {
+    /** @param readableValue the same value, as the value pattern reads it */
+    String applyRedaction(String value, CharSequence readableValue) {
         if (redactsGroupOnly && value != null) {
-            return maskRedactGroups(value);
+            return maskRedactGroups(value, readableValue);
         }
         return mask(value);
     }
 
-    private String maskRedactGroups(String value) {
-        Matcher matcher = valuePattern.matcher(value);
+    private String maskRedactGroups(String value, CharSequence readableValue) {
+        Matcher matcher = valuePattern.matcher(readableValue);
         var redacted = new StringBuilder(value.length());
         int last = 0;
         while (matcher.find()) {

@@ -25,6 +25,7 @@ import io.gravitee.node.api.opentelemetry.Tracer;
 import io.gravitee.node.api.opentelemetry.internal.InternalRequest;
 import io.gravitee.node.api.opentelemetry.redaction.RedactionConfig;
 import io.gravitee.node.api.opentelemetry.redaction.RedactionRule;
+import io.gravitee.node.api.opentelemetry.redaction.Redactor;
 import io.gravitee.node.opentelemetry.configuration.OpenTelemetryConfiguration;
 import io.gravitee.node.opentelemetry.exporter.SharedSpanExporter;
 import io.gravitee.node.opentelemetry.exporter.SpanExporterFactory;
@@ -247,6 +248,58 @@ class OpenTelemetryFactoryTest {
         }
     }
 
+    @Nested
+    class RedactionOutsideASpan {
+
+        @Test
+        void should_apply_the_rules_of_the_configuration_and_those_of_the_caller() {
+            // Given
+            OpenTelemetryFactory configuredFactory = factory(
+                new MockEnvironment().withProperty("services.opentelemetry.redactionRules[0].attributeNamePattern", "http.request.body")
+            );
+
+            // When
+            Redactor redactor = configuredFactory.createRedactor(
+                new RedactionConfig(List.of(new RedactionRule("http.response.body", "***")))
+            );
+
+            // Then
+            assertThat(redactor.redact("http.request.body", "made-up")).isEqualTo(RedactionRule.DEFAULT_REPLACEMENT);
+            assertThat(redactor.redact("http.response.body", "made-up")).isEqualTo("***");
+            assertThat(redactor.redact("http.route", "/made-up")).isEqualTo("/made-up");
+        }
+
+        @Test
+        void should_apply_the_rules_of_the_configuration_before_those_of_the_caller() {
+            // Given
+            OpenTelemetryFactory configuredFactory = factory(
+                new MockEnvironment().withProperty("services.opentelemetry.redactionRules[0].attributeNamePattern", "http.request.body")
+            );
+
+            // When
+            Redactor redactor = configuredFactory.createRedactor(
+                new RedactionConfig(List.of(new RedactionRule("http.request.body", "***")))
+            );
+
+            // Then
+            assertThat(redactor.redact("http.request.body", "made-up")).isEqualTo(RedactionRule.DEFAULT_REPLACEMENT);
+        }
+
+        @Test
+        void should_apply_the_rules_of_the_configuration_when_the_caller_has_none() {
+            // Given
+            OpenTelemetryFactory configuredFactory = factory(
+                new MockEnvironment().withProperty("services.opentelemetry.redactionRules[0].attributeNamePattern", "http.request.body")
+            );
+
+            // When
+            Redactor redactor = configuredFactory.createRedactor(RedactionConfig.EMPTY);
+
+            // Then
+            assertThat(redactor.redact("http.request.body", "made-up")).isEqualTo(RedactionRule.DEFAULT_REPLACEMENT);
+        }
+    }
+
     @Test
     void should_export_spans_unchanged_without_decorator(Vertx vertx) throws Exception {
         // Given
@@ -277,6 +330,11 @@ class OpenTelemetryFactoryTest {
     private static OpenTelemetryFactory factory(boolean tracesEnabled, SpanExporter spanExporter) {
         var configuration = OpenTelemetryConfiguration.builder().tracesEnabled(tracesEnabled).environment(new MockEnvironment()).build();
         return new OpenTelemetryFactory(configuration, new InMemorySpanExporterFactory(configuration, spanExporter));
+    }
+
+    private OpenTelemetryFactory factory(MockEnvironment environment) {
+        var configuration = OpenTelemetryConfiguration.builder().tracesEnabled(true).environment(environment).build();
+        return new OpenTelemetryFactory(configuration, new InMemorySpanExporterFactory(configuration, exporter));
     }
 
     private Tracer start(Tracer tracer) throws Exception {

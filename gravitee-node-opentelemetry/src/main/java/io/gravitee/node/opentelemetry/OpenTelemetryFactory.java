@@ -21,9 +21,11 @@ import io.gravitee.node.api.opentelemetry.LoggerFactory;
 import io.gravitee.node.api.opentelemetry.Tracer;
 import io.gravitee.node.api.opentelemetry.TracerFactory;
 import io.gravitee.node.api.opentelemetry.redaction.RedactionConfig;
+import io.gravitee.node.api.opentelemetry.redaction.Redactor;
 import io.gravitee.node.opentelemetry.configuration.OpenTelemetryConfiguration;
 import io.gravitee.node.opentelemetry.exporter.SpanExporterFactory;
 import io.gravitee.node.opentelemetry.exporter.redact.RedactSpanExporter;
+import io.gravitee.node.opentelemetry.exporter.redact.SpanAttributeRedactor;
 import io.gravitee.node.opentelemetry.logger.OpenTelemetryLogger;
 import io.gravitee.node.opentelemetry.tracer.OpenTelemetryTracer;
 import io.gravitee.node.opentelemetry.tracer.noop.NoOpTracer;
@@ -166,7 +168,7 @@ public class OpenTelemetryFactory implements TracerFactory, LoggerFactory {
             // YAML rules are the base; any product-supplied rules are merged on top.
             // Products that pass RedactionConfig.EMPTY (or nothing) automatically benefit
             // from operator-configured YAML rules without any code change in APIM or AM.
-            RedactionConfig effectiveConfig = configuration.getRedactionConfig().mergeWith(redactionConfig);
+            RedactionConfig effectiveConfig = effectiveRules(redactionConfig);
             SpanExporter exporter = spanExporterFactory.getSpanExporter();
             if (effectiveConfig.hasRules()) {
                 // Create the exporter once and reuse its compiled rules to redact resource
@@ -207,6 +209,20 @@ public class OpenTelemetryFactory implements TracerFactory, LoggerFactory {
         } else {
             return new NoOpTracer();
         }
+    }
+
+    /** The rules of the configuration first, then the given ones. */
+    private RedactionConfig effectiveRules(final RedactionConfig redactionConfig) {
+        return configuration.getRedactionConfig().mergeWith(redactionConfig);
+    }
+
+    /**
+     * Creates a redactor for values exported outside the spans of a tracer, e.g. in a log. It applies the same rules as
+     * {@link #createTracer(String, String, String, String, List, Map, RedactionConfig)}: those of the configuration first,
+     * then the given ones. A call can take up to one second on the calling thread, which must not be an event loop.
+     */
+    public Redactor createRedactor(final RedactionConfig redactionConfig) {
+        return new SpanAttributeRedactor(effectiveRules(redactionConfig));
     }
 
     @Override
