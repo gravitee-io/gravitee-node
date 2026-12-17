@@ -22,7 +22,10 @@ import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
 import io.netty.handler.ssl.SslHandler;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLSession;
+import lombok.CustomLog;
 
 /**
  * A {@link SslHandler} that follows the plaintext part of its handshake, and attaches the resulting
@@ -33,15 +36,28 @@ import javax.net.ssl.SSLEngine;
  * ClientHello it buffered straight to this handler when it replaces itself. Outbound bytes leave through the context
  * of this handler, so only a handler in front of it sees them.
  */
+@CustomLog
 final class HandshakeCapturingSslHandler extends SslHandler {
 
     private final boolean client;
+    private final Consumer<SSLSession> onHandshakeSuccess;
     private final OutboundObserver outboundObserver = new OutboundObserver();
     private TlsHandshakeCapture capture = new TlsHandshakeCapture();
 
     HandshakeCapturingSslHandler(SSLEngine engine, boolean startTls, Executor executor) {
+        this(engine, startTls, executor, null);
+    }
+
+    HandshakeCapturingSslHandler(SSLEngine engine, boolean startTls, Executor executor, Consumer<SSLSession> onHandshakeSuccess) {
         super(engine, startTls, executor);
         this.client = engine.getUseClientMode();
+        this.onHandshakeSuccess = onHandshakeSuccess;
+    }
+
+    HandshakeCapturingSslHandler(SSLEngine engine, boolean startTls, Consumer<SSLSession> onHandshakeSuccess) {
+        super(engine, startTls);
+        this.client = engine.getUseClientMode();
+        this.onHandshakeSuccess = onHandshakeSuccess;
     }
 
     @Override
@@ -73,13 +89,22 @@ final class HandshakeCapturingSslHandler extends SslHandler {
     }
 
     private void onHandshakeDone(ChannelHandlerContext ctx, boolean success) {
-        if (success) {
-            engine().getSession().putValue(TlsHandshakeInfo.SESSION_KEY, capture.info());
-        }
-        capture = null;
-        // Vert.x clients strip the pipeline down to the SslHandler once connected, so the observer may be gone.
-        if (ctx.pipeline().context(outboundObserver) != null) {
-            ctx.pipeline().remove(outboundObserver);
+        try {
+            if (success && capture != null) {
+                final SSLSession session = engine().getSession();
+                session.putValue(TlsHandshakeInfo.SESSION_KEY, capture.info());
+                if (onHandshakeSuccess != null) {
+                    onHandshakeSuccess.accept(session);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Failed to publish TLS handshake metadata", e);
+        } finally {
+            capture = null;
+            // Vert.x clients strip the pipeline down to the SslHandler once connected, so the observer may be gone.
+            if (ctx.pipeline().context(outboundObserver) != null) {
+                ctx.pipeline().remove(outboundObserver);
+            }
         }
     }
 

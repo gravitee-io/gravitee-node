@@ -106,6 +106,6 @@ final class GraviteeSslContextFactory implements SslContextFactory {
 
     @Override
     public SslContext create() throws SSLException {
-        return new HandshakeCapturingSslContext(delegate.create(), namedGroups);
+        return HandshakeCapturingSslContext.create(delegate.create(), namedGroups);
     }
 }
