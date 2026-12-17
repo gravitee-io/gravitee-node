@@ -57,6 +57,14 @@ final class TlsHandshakeMessageReader {
         return done;
     }
 
+    int remainingCapacity() {
+        return done ? 0 : Math.max(0, MAX_BUFFERED - records.size());
+    }
+
+    void stop() {
+        done = true;
+    }
+
     void read(byte[] bytes) {
         if (done || bytes.length == 0) {
             return;
