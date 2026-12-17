@@ -1,3 +1,17 @@
+# [10.0.0-alpha.5](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.4...10.0.0-alpha.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* **opentelemetry:** always answer the caller of the HTTP sender ([b133475](https://github.com/gravitee-io/gravitee-node/commit/b1334758fd9e5725e054b6604f95047b48e16070))
+
+
+### Features
+
+* **opentelemetry:** let callers create the resource of the spans ([e654555](https://github.com/gravitee-io/gravitee-node/commit/e6545557547343c438b75b7e4f66b2aefb92ead7))
+* **opentelemetry:** let callers export logs and know whether they were accepted ([41a60c2](https://github.com/gravitee-io/gravitee-node/commit/41a60c261fea7a44a82914bfbd4010f7b2f34e26))
+* **opentelemetry:** redact a value exported outside a span ([f4c9924](https://github.com/gravitee-io/gravitee-node/commit/f4c9924df8699d5f805071112e0449b35fcc3f87))
+
 # [10.0.0-alpha.4](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.3...10.0.0-alpha.4) (2026-12-14)
 
 
