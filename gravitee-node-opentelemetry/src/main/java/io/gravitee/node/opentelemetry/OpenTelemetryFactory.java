@@ -23,6 +23,7 @@ import io.gravitee.node.api.opentelemetry.TracerFactory;
 import io.gravitee.node.api.opentelemetry.redaction.RedactionConfig;
 import io.gravitee.node.api.opentelemetry.redaction.Redactor;
 import io.gravitee.node.opentelemetry.configuration.OpenTelemetryConfiguration;
+import io.gravitee.node.opentelemetry.exporter.LogRecordExporterFactory;
 import io.gravitee.node.opentelemetry.exporter.SpanExporterFactory;
 import io.gravitee.node.opentelemetry.exporter.redact.RedactSpanExporter;
 import io.gravitee.node.opentelemetry.exporter.redact.SpanAttributeRedactor;
@@ -39,6 +40,7 @@ import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.OpenTelemetrySdkBuilder;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.export.BatchLogRecordProcessor;
+import io.opentelemetry.sdk.logs.export.LogRecordExporter;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
@@ -71,6 +73,7 @@ public class OpenTelemetryFactory implements TracerFactory, LoggerFactory {
 
     private final OpenTelemetryConfiguration configuration;
     private final SpanExporterFactory spanExporterFactory;
+    private final LogRecordExporterFactory logRecordExporterFactory;
 
     @Override
     public Tracer createTracer(
@@ -239,6 +242,31 @@ public class OpenTelemetryFactory implements TracerFactory, LoggerFactory {
     ) {
         Resource resource = createResource(serviceInstanceId, serviceName, serviceNamespace, serviceVersion, additionalResourceAttributes);
         return new SpanAttributeRedactor(effectiveRules(redactionConfig)).redactResource(resource);
+    }
+
+    /**
+     * Creates an exporter sending logs to the logs endpoint of the configuration, over HTTP/protobuf, for callers that need
+     * to know what became of each log: the result of {@link LogRecordExporter#export(java.util.Collection)} succeeds once the
+     * endpoint has accepted all the logs, and fails when it refused some of them, could not be reached or when the exporter is
+     * shut down. When OpenTelemetry is disabled, nothing is sent and every export fails.
+     * <p>
+     * Unlike {@link #createLogger(String, String, String, String, Map)}, it follows the TLS and proxy settings of the span
+     * exporter.
+     * <p>
+     * <b>The logs are sent as they are</b>: unlike for the spans, the caller must redact them first, see
+     * {@link #createRedactor(RedactionConfig)}.
+     * <p>
+     * The logs are written in memory on the calling thread, which must not be an event loop, then kept until the result is
+     * known. Only a few exports run at a time, the others wait for a connection without any limit: the caller must bound
+     * the exports it has in progress, in number and in bytes.
+     * <p>
+     * An export is tried 4 times at most. The timeout of the configuration applies to each attempt, once to connect and once to
+     * the answer: with the default one, the result can take about 80 s, plus the wait for a connection.
+     * <p>
+     * The caller owns the exporter and must shut it down.
+     */
+    public LogRecordExporter createLogRecordExporter() {
+        return logRecordExporterFactory.createLogRecordExporter();
     }
 
     @Override
