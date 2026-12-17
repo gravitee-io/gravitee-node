@@ -73,8 +73,7 @@ class VertxTcpClientFactoryTest {
         // Reproduces the regression from apim TCP proxy endpoint tests: SslOptions
         // populated via mapper/setter ends up with hostnameVerificationAlgorithm=null
         // (Lombok's @Builder.Default does not apply to @NoArgsConstructor + setter
-        // population). The factory must treat null/NONE as verification-disabled
-        // instead of passing null straight to Vert.x.
+        // population). The factory must not pass null straight to Vert.x.
         final SslOptions sslOptions = new SslOptions();
         sslOptions.setHostnameVerificationAlgorithm(null);
 

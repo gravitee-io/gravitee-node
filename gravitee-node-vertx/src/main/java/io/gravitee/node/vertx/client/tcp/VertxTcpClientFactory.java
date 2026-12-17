@@ -119,12 +119,7 @@ public class VertxTcpClientFactory {
             clientOptions.setSslEngineOptions(new OpenSSLEngineOptions());
         }
 
-        String hostnameVerificationAlgorithm = sslOptions.getHostnameVerificationAlgorithm();
-        if (sslOptions.isTrustAll() || hostnameVerificationAlgorithm == null || "NONE".equalsIgnoreCase(hostnameVerificationAlgorithm)) {
-            clientOptions.setHostnameVerificationAlgorithm("");
-        } else {
-            clientOptions.setHostnameVerificationAlgorithm(hostnameVerificationAlgorithm);
-        }
+        clientOptions.setHostnameVerificationAlgorithm(sslOptions.effectiveHostnameVerificationAlgorithm());
 
         if (sslOptions.isTrustAll()) {
             TrustAllTrustOptions.applyTo(clientOptions);
