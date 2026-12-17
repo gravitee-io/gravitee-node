@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -68,7 +69,9 @@ public final class VertxHttpSender implements HttpSender {
         this.headers = headersMap;
         this.contentType = contentType;
         var httpClientOptions = new HttpClientOptions()
-            .setReadIdleTimeout((int) timeout.getSeconds())
+            .setConnectTimeout((int) timeout.toMillis())
+            .setIdleTimeoutUnit(TimeUnit.MILLISECONDS)
+            .setReadIdleTimeout((int) timeout.toMillis())
             .setDefaultHost(baseUri.getHost())
             .setDefaultPort(getPort(baseUri))
             .setTracingPolicy(TracingPolicy.IGNORE); // needed to avoid tracing the calls from this http client
@@ -98,6 +101,7 @@ public final class VertxHttpSender implements HttpSender {
     @Override
     public void send(Marshaler marshaler, int contentLength, Consumer<Response> onHttpResponseRead, Consumer<Throwable> onError) {
         if (isShutdown.get()) {
+            onError.accept(new IllegalStateException("The sender is shut down"));
             return;
         }
 
@@ -139,20 +143,11 @@ public final class VertxHttpSender implements HttpSender {
                 new Predicate<Throwable>() {
                     @Override
                     public boolean test(Throwable t) {
-                        // Will not retry on shutdown
-                        return t instanceof IllegalStateException || t instanceof RejectedExecutionException || isShutdown.get();
+                        // Will not retry on shutdown: the caller gets the error
+                        return !(t instanceof IllegalStateException || t instanceof RejectedExecutionException || isShutdown.get());
                     }
                 }
             )
-            .recoverWithUni(
-                new Supplier<Uni<? extends HttpClientRequest>>() {
-                    @Override
-                    public Uni<? extends HttpClientRequest> get() {
-                        return Uni.createFrom().nothing();
-                    }
-                }
-            )
-            .onFailure()
             .retry()
             .withBackOff(Duration.ofMillis(100))
             .atMost(numberOfAttempts)
@@ -239,6 +234,35 @@ public final class VertxHttpSender implements HttpSender {
 
         @Override
         public void handle(HttpClientRequest clientRequest) {
+            Buffer buffer;
+            try {
+                clientRequest.putHeader("Content-Type", contentType);
+
+                buffer = Buffer.buffer(contentLength);
+                OutputStream os = new BufferOutputStream(buffer);
+                if (compressionEnabled) {
+                    clientRequest.putHeader("Content-Encoding", "gzip");
+                    try (var gzos = new GZIPOutputStream(os)) {
+                        marshaler.writeBinaryTo(gzos);
+                    } catch (IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                } else {
+                    try {
+                        marshaler.writeBinaryTo(os);
+                    } catch (IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+
+                putCustomHeaders(clientRequest);
+            } catch (RuntimeException e) {
+                // Thrown from here, it would be dropped: the caller would wait for the timeouts
+                clientRequest.reset();
+                onError.accept(e);
+                return;
+            }
+
             clientRequest
                 .response()
                 .onComplete(callResult -> {
@@ -298,32 +322,18 @@ public final class VertxHttpSender implements HttpSender {
                         }
                     }
                 });
-            clientRequest.putHeader("Content-Type", contentType);
-
-            Buffer buffer = Buffer.buffer(contentLength);
-            OutputStream os = new BufferOutputStream(buffer);
-            if (compressionEnabled) {
-                clientRequest.putHeader("Content-Encoding", "gzip");
-                try (var gzos = new GZIPOutputStream(os)) {
-                    marshaler.writeBinaryTo(gzos);
-                } catch (IOException e) {
-                    throw new IllegalStateException(e);
-                }
-            } else {
-                try {
-                    marshaler.writeBinaryTo(os);
-                } catch (IOException e) {
-                    throw new IllegalStateException(e);
-                }
-            }
-
-            if (!headers.isEmpty()) {
-                for (var entry : headers.entrySet()) {
-                    clientRequest.putHeader(entry.getKey(), entry.getValue());
-                }
-            }
-
             clientRequest.send(buffer);
+        }
+
+        private void putCustomHeaders(HttpClientRequest clientRequest) {
+            headers.forEach((name, value) -> {
+                try {
+                    clientRequest.putHeader(name, value);
+                } catch (IllegalArgumentException e) {
+                    // Without its cause, which holds the value of the header: it may be a credential
+                    throw new IllegalArgumentException("Invalid value for the header '" + name + "'");
+                }
+            });
         }
 
         public ClientRequestSuccessHandler newAttempt() {
