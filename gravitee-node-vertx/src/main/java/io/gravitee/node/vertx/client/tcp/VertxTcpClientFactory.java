@@ -106,9 +106,20 @@ public class VertxTcpClientFactory {
             );
             try {
                 configureSslClientOption(clientOptions, sslOptions);
+                configureHostnameVerifier(clientOptions);
             } catch (KeyStore.KeyStoreCertOptionsException | TrustStore.TrustOptionsException e) {
                 throw new IllegalArgumentException(e.getMessage() + " for " + tcpTarget);
             }
+        }
+    }
+
+    /**
+     * Applies {@code hostnameVerifier} when no explicit algorithm is set. Other callers of
+     * {@link #configureSslClientOption} choose the algorithm themselves, {@code NONE} included.
+     */
+    private void configureHostnameVerifier(final NetClientOptions clientOptions) {
+        if (clientOptions.getHostnameVerificationAlgorithm().isEmpty() && sslOptions.isHostnameVerifier() && !sslOptions.isTrustAll()) {
+            clientOptions.setHostnameVerificationAlgorithm("HTTPS");
         }
     }
 
