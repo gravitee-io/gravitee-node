@@ -15,7 +15,6 @@
  */
 package io.gravitee.node.opentelemetry.exporter;
 
-import com.google.common.base.Strings;
 import io.gravitee.common.service.AbstractService;
 import io.gravitee.node.opentelemetry.configuration.CompressionType;
 import io.gravitee.node.opentelemetry.configuration.OpenTelemetryConfiguration;
@@ -32,14 +31,9 @@ import io.opentelemetry.exporter.internal.otlp.traces.TraceRequestMarshaler;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 import io.vertx.core.Vertx;
-import io.vertx.core.http.HttpClientOptions;
-import io.vertx.core.net.KeyCertOptions;
-import io.vertx.core.net.ProxyOptions;
-import io.vertx.core.net.TrustOptions;
 import java.net.URI;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.function.Consumer;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 
@@ -98,7 +92,7 @@ public class SpanExporterFactory extends AbstractService<SpanExporterFactory> {
                     determineCompression(),
                     openTelemetryConfiguration.getTimeout(),
                     populateTracingExportHttpHeaders(),
-                    new HttpClientOptionsConsumer(openTelemetryConfiguration, tracesUri),
+                    new OTelHttpClientOptionsConsumer(openTelemetryConfiguration, tracesUri),
                     vertx
                 ),
                 MeterProvider::noop
@@ -120,7 +114,7 @@ public class SpanExporterFactory extends AbstractService<SpanExporterFactory> {
                     openTelemetryConfiguration.getTimeout(),
                     populateTracingExportHttpHeaders(),
                     exportAsJson ? "application/json" : "application/x-protobuf",
-                    new HttpClientOptionsConsumer(openTelemetryConfiguration, baseUri),
+                    new OTelHttpClientOptionsConsumer(openTelemetryConfiguration, baseUri),
                     vertx
                 ),
                 MeterProvider::noop,
@@ -161,83 +155,5 @@ public class SpanExporterFactory extends AbstractService<SpanExporterFactory> {
         }
 
         return headersMap;
-    }
-
-    private record HttpClientOptionsConsumer(OpenTelemetryConfiguration configuration, URI baseUri) implements Consumer<HttpClientOptions> {
-        @Override
-        public void accept(HttpClientOptions options) {
-            if (OTelExporterUtil.isHttps(baseUri)) {
-                configureSsl(options);
-            }
-            if (configuration.isProxyEnabled()) {
-                configureProxyOptions(options);
-            }
-        }
-
-        private void configureSsl(HttpClientOptions options) {
-            options.setSsl(true).setUseAlpn(true);
-
-            if (configuration.isTrustAll()) {
-                options.setTrustAll(true).setVerifyHost(false);
-            } else {
-                options.setTrustAll(false).setVerifyHost(configuration.isVerifyHost());
-            }
-
-            OTelSslOptionsFactory sslOptionsFactory = new OTelSslOptionsFactory(configuration);
-
-            KeyCertOptions keyCertOptions = sslOptionsFactory.buildKeyCertOptions();
-            if (keyCertOptions != null) {
-                options.setKeyCertOptions(keyCertOptions);
-            }
-
-            TrustOptions trustOptions = sslOptionsFactory.buildTrustOptions();
-            if (trustOptions != null) {
-                options.setTrustOptions(trustOptions);
-            }
-        }
-
-        private void configureProxyOptions(HttpClientOptions options) {
-            String proxyHost = configuration.getProxyHost();
-            if (!Strings.isNullOrEmpty(proxyHost)) {
-                ProxyOptions proxyOptions = new ProxyOptions().setHost(proxyHost);
-                if (configuration.getProxyPort() != null) {
-                    proxyOptions.setPort(configuration.getProxyPort());
-                }
-                if (!Strings.isNullOrEmpty(configuration.getProxyUsername())) {
-                    proxyOptions.setUsername(configuration.getProxyUsername());
-                }
-                if (!Strings.isNullOrEmpty(configuration.getProxyPassword())) {
-                    proxyOptions.setPassword(configuration.getProxyPassword());
-                }
-                options.setProxyOptions(proxyOptions);
-            } else if (configuration.isProxyUseSystemProxy()) {
-                configureProxyOptionsFromJDKSysProps(options);
-            }
-        }
-
-        private void configureProxyOptionsFromJDKSysProps(HttpClientOptions options) {
-            String proxyHost = options.isSsl()
-                ? System.getProperty("https.proxyHost", "none")
-                : System.getProperty("http.proxyHost", "none");
-            String proxyPortAsString = options.isSsl()
-                ? System.getProperty("https.proxyPort", "443")
-                : System.getProperty("http.proxyPort", "80");
-            int proxyPort = Integer.parseInt(proxyPortAsString);
-
-            if (!"none".equals(proxyHost)) {
-                ProxyOptions proxyOptions = new ProxyOptions().setHost(proxyHost).setPort(proxyPort);
-                String proxyUser = options.isSsl() ? System.getProperty("https.proxyUser") : System.getProperty("http.proxyUser");
-                if (proxyUser != null && !proxyUser.isBlank()) {
-                    proxyOptions.setUsername(proxyUser);
-                }
-                String proxyPassword = options.isSsl()
-                    ? System.getProperty("https.proxyPassword")
-                    : System.getProperty("http.proxyPassword");
-                if (proxyPassword != null && !proxyPassword.isBlank()) {
-                    proxyOptions.setPassword(proxyPassword);
-                }
-                options.setProxyOptions(proxyOptions);
-            }
-        }
     }
 }
