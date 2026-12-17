@@ -24,6 +24,7 @@ import io.gravitee.node.opentelemetry.exporter.redact.TimeLimitedText.DeadlineEx
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
+import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.trace.data.EventData;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -67,6 +68,20 @@ public final class SpanAttributeRedactor implements Redactor {
             // A regex with a repeated group can exhaust the stack on a long value
             throw new RedactionException(name, e);
         }
+    }
+
+    /** Returns the original when no rule matches. */
+    public Resource redactResource(Resource resource) {
+        Attributes redacted;
+        try {
+            redacted = redact(resource.getAttributes());
+        } catch (RuntimeException | StackOverflowError e) {
+            throw new RedactionException("resource", e);
+        }
+        if (redacted == resource.getAttributes()) {
+            return resource;
+        }
+        return Resource.create(redacted, resource.getSchemaUrl());
     }
 
     List<EventData> redactEvents(List<EventData> events) {

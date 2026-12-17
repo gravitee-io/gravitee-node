@@ -28,6 +28,7 @@ import io.gravitee.node.api.opentelemetry.redaction.RedactionRule;
 import io.gravitee.node.api.opentelemetry.redaction.RedactionTimeoutException;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.trace.data.EventData;
 import java.time.Duration;
 import java.util.List;
@@ -115,6 +116,21 @@ class SpanAttributeRedactorTest {
             // Then
             assertThat(failure).isInstanceOf(RedactionException.class).hasCauseInstanceOf(NullPointerException.class);
             assertThat(failure).hasMessageNotContaining("made-up-secret");
+        }
+
+        @Test
+        void should_fail_without_the_value_when_a_rule_fails_on_a_resource() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("custom", MaskingStrategy.DEFAULT, "(?:a|b)+c")))
+            );
+            var resource = Resource.create(Attributes.of(AttributeKey.stringKey("custom"), "made-up-secret" + "ab".repeat(500_000)));
+
+            // When
+            Throwable failure = catchThrowable(() -> redactor.redactResource(resource));
+
+            // Then
+            assertThat(failure).isInstanceOf(RedactionException.class).hasMessage("Unable to redact 'resource'");
         }
 
         @Test
