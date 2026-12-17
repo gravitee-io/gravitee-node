@@ -38,11 +38,7 @@ public final class RedactSpanExporter implements SpanExporter {
 
     /** Redacts resource attributes at tracer-creation time. Returns the original if no rule matches. */
     public Resource redactResource(Resource resource) {
-        Attributes redacted = redactor.redact(resource.getAttributes());
-        if (redacted == resource.getAttributes()) {
-            return resource;
-        }
-        return Resource.create(redacted, resource.getSchemaUrl());
+        return redactor.redactResource(resource);
     }
 
     @Override

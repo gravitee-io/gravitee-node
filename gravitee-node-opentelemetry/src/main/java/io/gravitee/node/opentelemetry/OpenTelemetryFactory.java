@@ -225,6 +225,22 @@ public class OpenTelemetryFactory implements TracerFactory, LoggerFactory {
         return new SpanAttributeRedactor(effectiveRules(redactionConfig));
     }
 
+    /**
+     * Creates the resource the spans of a tracer created with the same arguments carry, redacted with the same rules, for
+     * logs that are exported without a {@link Logger}.
+     */
+    public Resource createResource(
+        final String serviceInstanceId,
+        final String serviceName,
+        final String serviceNamespace,
+        final String serviceVersion,
+        final Map<String, String> additionalResourceAttributes,
+        final RedactionConfig redactionConfig
+    ) {
+        Resource resource = createResource(serviceInstanceId, serviceName, serviceNamespace, serviceVersion, additionalResourceAttributes);
+        return new SpanAttributeRedactor(effectiveRules(redactionConfig)).redactResource(resource);
+    }
+
     @Override
     public Logger createLogger(
         final String serviceInstanceId,

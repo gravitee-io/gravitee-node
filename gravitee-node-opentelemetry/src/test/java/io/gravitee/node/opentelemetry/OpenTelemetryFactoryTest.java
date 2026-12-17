@@ -35,6 +35,7 @@ import io.gravitee.node.opentelemetry.tracer.vertx.VertxContext;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.ReadWriteSpan;
 import io.opentelemetry.sdk.trace.ReadableSpan;
@@ -298,6 +299,39 @@ class OpenTelemetryFactoryTest {
             // Then
             assertThat(redactor.redact("http.request.body", "made-up")).isEqualTo(RedactionRule.DEFAULT_REPLACEMENT);
         }
+    }
+
+    @Test
+    void should_create_the_resource_the_spans_carry(Vertx vertx) throws Exception {
+        // Given
+        OpenTelemetryFactory configuredFactory = factory(
+            new MockEnvironment().withProperty("services.opentelemetry.redactionRules[0].attributeNamePattern", "hostname")
+        );
+        RedactionConfig rules = new RedactionConfig(List.of(new RedactionRule("custom.secret")));
+        Map<String, String> attributes = Map.of("custom.secret", "made-up", "custom.public", "visible");
+        Tracer tracer = start(
+            configuredFactory.createTracer(
+                "id",
+                "name",
+                "namespace",
+                "version",
+                List.of(new InternalInstrumenterTracerFactory()),
+                attributes,
+                rules
+            )
+        );
+
+        // When
+        Resource resource = configuredFactory.createResource("id", "name", "namespace", "version", attributes, rules);
+
+        // Then
+        emitSpan(vertx, tracer, "my-span");
+        tracer.forceFlush();
+        assertThat(exporter.getFinishedSpanItems()).singleElement().extracting(SpanData::getResource).isEqualTo(resource);
+        assertThat(resource.getAttribute(AttributeKey.stringKey("hostname"))).isEqualTo(RedactionRule.DEFAULT_REPLACEMENT);
+        assertThat(resource.getAttribute(AttributeKey.stringKey("custom.secret"))).isEqualTo(RedactionRule.DEFAULT_REPLACEMENT);
+        assertThat(resource.getAttribute(AttributeKey.stringKey("custom.public"))).isEqualTo("visible");
+        assertThat(resource.getAttribute(AttributeKey.stringKey("service.name"))).isEqualTo("name");
     }
 
     @Test
