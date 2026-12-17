@@ -14,6 +14,7 @@ import io.gravitee.node.vertx.client.http.VertxWebSocketClientFactory;
 import io.gravitee.node.vertx.client.ssl.SslOptions;
 import io.gravitee.node.vertx.client.ssl.pem.PEMTrustStore;
 import io.gravitee.node.vertx.client.tcp.VertxTcpClientFactory;
+import io.gravitee.node.vertx.client.tcp.VertxTcpTarget;
 import io.netty.handler.ssl.OpenSsl;
 import io.vertx.core.http.HttpClientOptions;
 import io.vertx.core.http.HttpMethod;
@@ -30,11 +31,13 @@ import io.vertx.rxjava3.core.http.HttpClient;
 import io.vertx.rxjava3.core.http.HttpClientResponse;
 import io.vertx.rxjava3.core.http.HttpServer;
 import io.vertx.rxjava3.core.http.WebSocketClient;
+import io.vertx.rxjava3.core.net.NetClient;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.security.cert.CertificateException;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import javax.net.ssl.X509ExtendedTrustManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -46,6 +49,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -135,14 +140,14 @@ class TrustAllHostnameVerificationTest {
         void tcp_client_keeps_algorithm_without_trust_all() throws Exception {
             // Given
             SslOptions sslOptions = truststore();
-            sslOptions.setHostnameVerificationAlgorithm("HTTPS");
+            sslOptions.setHostnameVerificationAlgorithm("LDAPS");
             NetClientOptions options = new NetClientOptions();
 
             // When
             VertxTcpClientFactory.configureSslClientOption(options, sslOptions);
 
             // Then
-            assertThat(options.getHostnameVerificationAlgorithm()).isEqualTo("HTTPS");
+            assertThat(options.getHostnameVerificationAlgorithm()).isEqualTo("LDAPS");
         }
 
         @Test
@@ -225,6 +230,66 @@ class TrustAllHostnameVerificationTest {
                 .rootCause()
                 .isInstanceOf(CertificateException.class)
                 .hasMessageContaining("No subject alternative names matching IP address 127.0.0.1");
+        }
+
+        @ParameterizedTest(name = "openssl={0}, algorithm={1}")
+        @MethodSource("opensslAndUnsetAlgorithm")
+        void tcp_client_rejects_a_host_absent_from_the_certificate(boolean openssl, String algorithm) {
+            // Given: the server certificate is trusted, so only the hostname check can fail
+            SslOptions sslOptions = truststore();
+            sslOptions.setHostnameVerificationAlgorithm(algorithm);
+
+            // When / Then
+            assertThatThrownBy(() -> connect(sslOptions, "127.0.0.1", openssl))
+                .rootCause()
+                .isInstanceOf(CertificateException.class)
+                .hasMessageContaining("No subject alternative names matching IP address 127.0.0.1");
+        }
+
+        @ParameterizedTest(name = "openssl={0}, algorithm={1}")
+        @MethodSource("opensslAndUnsetAlgorithm")
+        void tcp_client_connects_to_the_certified_host(boolean openssl, String algorithm) {
+            // Given
+            SslOptions sslOptions = truststore();
+            sslOptions.setHostnameVerificationAlgorithm(algorithm);
+
+            // When / Then
+            assertThat(connect(sslOptions, "localhost", openssl)).isTrue();
+        }
+
+        @ParameterizedTest(name = "openssl={0}, algorithm={1}")
+        @MethodSource("opensslAndUnsetAlgorithm")
+        void tcp_client_connects_to_any_trusted_host_without_hostname_verifier(boolean openssl, String algorithm) {
+            // Given
+            SslOptions sslOptions = truststore();
+            sslOptions.setHostnameVerifier(false);
+            sslOptions.setHostnameVerificationAlgorithm(algorithm);
+
+            // When / Then
+            assertThat(connect(sslOptions, "127.0.0.1", openssl)).isTrue();
+        }
+
+        private static Stream<Arguments> opensslAndUnsetAlgorithm() {
+            return Stream.of(false, true).flatMap(openssl ->
+                Stream.of(null, "", "NONE", "none").map(algorithm -> Arguments.of(openssl, algorithm))
+            );
+        }
+
+        private boolean connect(SslOptions sslOptions, String host, boolean openssl) {
+            assumeTrue(!openssl || OpenSsl.isAvailable(), "OpenSSL is not available");
+            lenient().when(nodeConfiguration.getProperty(eq("tcp.ssl.openssl"), eq(Boolean.class), any())).thenReturn(openssl);
+            NetClient client = VertxTcpClientFactory.builder()
+                .vertx(vertx)
+                .nodeConfiguration(nodeConfiguration)
+                .tcpTarget(VertxTcpTarget.builder().host(host).port(port).secured(true).build())
+                .sslOptions(sslOptions)
+                .build()
+                .createTcpClient();
+            try {
+                return client.rxConnect(port, host).blockingGet().isSsl();
+            } finally {
+                client.rxClose().blockingAwait(10, TimeUnit.SECONDS);
+            }
         }
 
         private String get(SslOptions sslOptions, String host, boolean openssl) {
