@@ -26,6 +26,7 @@ import io.gravitee.node.api.opentelemetry.redaction.RedactionConfig;
 import io.gravitee.node.api.opentelemetry.redaction.RedactionRule;
 import io.gravitee.node.opentelemetry.configuration.OpenTelemetryConfiguration;
 import io.gravitee.node.opentelemetry.configuration.Protocol;
+import io.gravitee.node.opentelemetry.exporter.LogRecordExporterFactory;
 import io.gravitee.node.opentelemetry.exporter.SpanExporterFactory;
 import io.gravitee.node.opentelemetry.testcontainers.JaegerAllInOne;
 import io.gravitee.node.opentelemetry.tracer.instrumentation.internal.InternalInstrumenterTracerFactory;
@@ -316,7 +317,11 @@ public class OpenTelemetryTracerIntegrationTest {
         final Vertx vertx,
         final OpenTelemetryConfiguration openTelemetryConfiguration
     ) {
-        return new OpenTelemetryFactory(openTelemetryConfiguration, new SpanExporterFactory(openTelemetryConfiguration, vertx));
+        return new OpenTelemetryFactory(
+            openTelemetryConfiguration,
+            new SpanExporterFactory(openTelemetryConfiguration, vertx),
+            new LogRecordExporterFactory(openTelemetryConfiguration, vertx)
+        );
     }
 
     /**

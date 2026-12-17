@@ -18,20 +18,24 @@ package io.gravitee.node.opentelemetry.exporter.sender;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.opentelemetry.exporter.internal.http.HttpSender;
-import io.opentelemetry.exporter.internal.otlp.logs.LogsRequestMarshaler;
-import io.opentelemetry.sdk.testing.logs.TestLogRecordData;
+import io.opentelemetry.exporter.internal.marshal.Marshaler;
+import io.opentelemetry.exporter.internal.marshal.Serializer;
 import io.vertx.core.Vertx;
+import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpServer;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.junit5.VertxExtension;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -208,6 +212,92 @@ class VertxHttpSenderTest {
         }
     }
 
+    @Nested
+    class MessageWrittenOnTheCallingThread {
+
+        @Test
+        void should_write_the_message_once_on_the_calling_thread_when_asked(Vertx vertx) throws Exception {
+            // Given
+            List<Buffer> received = new CopyOnWriteArrayList<>();
+            HttpServer busyServer = vertx
+                .createHttpServer()
+                .requestHandler(request ->
+                    request.bodyHandler(body -> {
+                        received.add(body);
+                        request.response().setStatusCode(received.size() < 3 ? 503 : 200).end();
+                    })
+                )
+                .listen(0)
+                .toCompletionStage()
+                .toCompletableFuture()
+                .get(5, TimeUnit.SECONDS);
+            VertxHttpSender sender = new VertxHttpSender(
+                URI.create("http://localhost:" + busyServer.actualPort()),
+                VertxHttpSender.LOGS_PATH,
+                true,
+                Duration.ofSeconds(2),
+                Map.of(),
+                "application/x-protobuf",
+                options -> {},
+                vertx,
+                true
+            );
+            List<Thread> writers = new CopyOnWriteArrayList<>();
+
+            // When
+            CompletableFuture<Integer> answer = send(sender, new RecordingMarshaler(writers));
+
+            // Then
+            assertThat(answer).succeedsWithin(Duration.ofSeconds(5)).isEqualTo(200);
+            assertThat(writers).containsExactly(Thread.currentThread());
+            assertThat(received)
+                .hasSize(3)
+                .allSatisfy(body -> assertThat(body).isEqualTo(received.getFirst()));
+            assertThat(received.getFirst().length()).isPositive();
+            sender.shutdown();
+        }
+
+        @Test
+        void should_answer_with_an_error_when_the_message_cannot_be_written(Vertx vertx) {
+            // Given
+            VertxHttpSender sender = new VertxHttpSender(
+                URI.create("http://localhost:4318"),
+                VertxHttpSender.LOGS_PATH,
+                false,
+                Duration.ofSeconds(2),
+                Map.of(),
+                "application/x-protobuf",
+                options -> {},
+                vertx,
+                true
+            );
+
+            // When
+            CompletableFuture<Integer> answer = send(
+                sender,
+                new Marshaler() {
+                    @Override
+                    public int getBinarySerializedSize() {
+                        return 0;
+                    }
+
+                    @Override
+                    protected void writeTo(Serializer output) throws IOException {
+                        throw new IOException("made-up failure");
+                    }
+                }
+            );
+
+            // Then
+            assertThat(answer)
+                .failsWithin(Duration.ofSeconds(5))
+                .withThrowableOfType(ExecutionException.class)
+                .havingRootCause()
+                .withMessage("made-up failure");
+            sender.shutdown();
+        }
+    }
+
     private static String getStackTrace(Throwable failure) {
         StringWriter stackTrace = new StringWriter();
         failure.printStackTrace(new PrintWriter(stackTrace));
@@ -232,7 +322,10 @@ class VertxHttpSenderTest {
     }
 
     private static CompletableFuture<Integer> send(HttpSender sender) {
-        var marshaler = LogsRequestMarshaler.create(List.of(TestLogRecordData.builder().setBody("made-up").build()));
+        return send(sender, new RecordingMarshaler(new CopyOnWriteArrayList<>()));
+    }
+
+    private static CompletableFuture<Integer> send(HttpSender sender, Marshaler marshaler) {
         CompletableFuture<Integer> answer = new CompletableFuture<>();
         sender.send(
             marshaler,
@@ -241,5 +334,27 @@ class VertxHttpSenderTest {
             answer::completeExceptionally
         );
         return answer;
+    }
+
+    /** Writes a made-up message, and records the threads writing it. */
+    private static class RecordingMarshaler extends Marshaler {
+
+        private static final byte[] MESSAGE = "made-up".getBytes(StandardCharsets.UTF_8);
+        private final List<Thread> writers;
+
+        private RecordingMarshaler(List<Thread> writers) {
+            this.writers = writers;
+        }
+
+        @Override
+        public int getBinarySerializedSize() {
+            return MESSAGE.length;
+        }
+
+        @Override
+        protected void writeTo(Serializer output) throws IOException {
+            writers.add(Thread.currentThread());
+            output.writeSerializedMessage(MESSAGE, "");
+        }
     }
 }

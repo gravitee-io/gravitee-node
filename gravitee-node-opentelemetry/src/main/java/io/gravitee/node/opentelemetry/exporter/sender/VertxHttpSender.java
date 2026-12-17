@@ -52,6 +52,7 @@ public final class VertxHttpSender implements HttpSender {
     private final String contentType;
     private final HttpClient client;
     private final String signalPath;
+    private final boolean encodeOnCallingThread;
 
     public VertxHttpSender(
         URI baseUri,
@@ -63,6 +64,26 @@ public final class VertxHttpSender implements HttpSender {
         Consumer<HttpClientOptions> clientOptionsCustomizer,
         Vertx vertx
     ) {
+        this(baseUri, signalPath, compressionEnabled, timeout, headersMap, contentType, clientOptionsCustomizer, vertx, false);
+    }
+
+    /**
+     * @param encodeOnCallingThread {@code true} to write and compress a message once, on the thread calling
+     *     {@link #send(Marshaler, int, Consumer, Consumer)}, rather than at each attempt on an event loop: for large messages,
+     *     sent from a thread that may block
+     */
+    public VertxHttpSender(
+        URI baseUri,
+        String signalPath,
+        boolean compressionEnabled,
+        Duration timeout,
+        Map<String, String> headersMap,
+        String contentType,
+        Consumer<HttpClientOptions> clientOptionsCustomizer,
+        Vertx vertx,
+        boolean encodeOnCallingThread
+    ) {
+        this.encodeOnCallingThread = encodeOnCallingThread;
         this.basePath = determineBasePath(baseUri);
         this.signalPath = signalPath;
         this.compressionEnabled = compressionEnabled;
@@ -105,6 +126,18 @@ public final class VertxHttpSender implements HttpSender {
             return;
         }
 
+        Supplier<Buffer> message = () -> encode(marshaler, contentLength, compressionEnabled);
+        if (encodeOnCallingThread) {
+            try {
+                // Kept until the answer: once compressed, the copy drops the room taken for the uncompressed size
+                Buffer encoded = compressionEnabled ? message.get().copy() : message.get();
+                message = () -> encoded;
+            } catch (RuntimeException e) {
+                onError.accept(e);
+                return;
+            }
+        }
+
         String requestURI = basePath + signalPath;
         var clientRequestSuccessHandler = new ClientRequestSuccessHandler(
             client,
@@ -112,14 +145,23 @@ public final class VertxHttpSender implements HttpSender {
             headers,
             compressionEnabled,
             contentType,
-            contentLength,
+            message,
             onHttpResponseRead,
             onError,
-            marshaler,
             1,
             isShutdown::get
         );
         initiateSend(client, requestURI, MAX_ATTEMPTS, clientRequestSuccessHandler, onError, isShutdown::get);
+    }
+
+    private static Buffer encode(Marshaler marshaler, int contentLength, boolean compressionEnabled) {
+        Buffer buffer = Buffer.buffer(contentLength);
+        try (OutputStream os = compressionEnabled ? new GZIPOutputStream(new BufferOutputStream(buffer)) : new BufferOutputStream(buffer)) {
+            marshaler.writeBinaryTo(os);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        return buffer;
     }
 
     private static void initiateSend(
@@ -198,10 +240,9 @@ public final class VertxHttpSender implements HttpSender {
         private final Map<String, String> headers;
         private final boolean compressionEnabled;
         private final String contentType;
-        private final int contentLength;
+        private final Supplier<Buffer> message;
         private final Consumer<Response> onHttpResponseRead;
         private final Consumer<Throwable> onError;
-        private final Marshaler marshaler;
 
         private final int attemptNumber;
         private final Supplier<Boolean> isShutdown;
@@ -212,10 +253,9 @@ public final class VertxHttpSender implements HttpSender {
             Map<String, String> headers,
             boolean compressionEnabled,
             String contentType,
-            int contentLength,
+            Supplier<Buffer> message,
             Consumer<Response> onHttpResponseRead,
             Consumer<Throwable> onError,
-            Marshaler marshaler,
             int attemptNumber,
             Supplier<Boolean> isShutdown
         ) {
@@ -224,10 +264,9 @@ public final class VertxHttpSender implements HttpSender {
             this.headers = headers;
             this.compressionEnabled = compressionEnabled;
             this.contentType = contentType;
-            this.contentLength = contentLength;
+            this.message = message;
             this.onHttpResponseRead = onHttpResponseRead;
             this.onError = onError;
-            this.marshaler = marshaler;
             this.attemptNumber = attemptNumber;
             this.isShutdown = isShutdown;
         }
@@ -238,21 +277,9 @@ public final class VertxHttpSender implements HttpSender {
             try {
                 clientRequest.putHeader("Content-Type", contentType);
 
-                buffer = Buffer.buffer(contentLength);
-                OutputStream os = new BufferOutputStream(buffer);
+                buffer = message.get();
                 if (compressionEnabled) {
                     clientRequest.putHeader("Content-Encoding", "gzip");
-                    try (var gzos = new GZIPOutputStream(os)) {
-                        marshaler.writeBinaryTo(gzos);
-                    } catch (IOException e) {
-                        throw new IllegalStateException(e);
-                    }
-                } else {
-                    try {
-                        marshaler.writeBinaryTo(os);
-                    } catch (IOException e) {
-                        throw new IllegalStateException(e);
-                    }
                 }
 
                 putCustomHeaders(clientRequest);
@@ -343,10 +370,9 @@ public final class VertxHttpSender implements HttpSender {
                 headers,
                 compressionEnabled,
                 contentType,
-                contentLength,
+                message,
                 onHttpResponseRead,
                 onError,
-                marshaler,
                 attemptNumber + 1,
                 isShutdown
             );

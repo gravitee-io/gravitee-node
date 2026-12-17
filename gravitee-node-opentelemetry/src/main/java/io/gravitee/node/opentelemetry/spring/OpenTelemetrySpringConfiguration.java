@@ -17,6 +17,7 @@ package io.gravitee.node.opentelemetry.spring;
 
 import io.gravitee.node.opentelemetry.OpenTelemetryFactory;
 import io.gravitee.node.opentelemetry.configuration.OpenTelemetryConfiguration;
+import io.gravitee.node.opentelemetry.exporter.LogRecordExporterFactory;
 import io.gravitee.node.opentelemetry.exporter.SpanExporterFactory;
 import io.gravitee.node.opentelemetry.tracer.instrumentation.internal.InternalInstrumenterTracerFactory;
 import io.gravitee.node.opentelemetry.tracer.instrumentation.vertx.VertxHttpInstrumenterTracerFactory;
@@ -43,11 +44,20 @@ public class OpenTelemetrySpringConfiguration {
     }
 
     @Bean
+    public LogRecordExporterFactory logRecordExporterFactory(
+        final OpenTelemetryConfiguration openTelemetryConfiguration,
+        final Vertx vertx
+    ) {
+        return new LogRecordExporterFactory(openTelemetryConfiguration, vertx);
+    }
+
+    @Bean
     public OpenTelemetryFactory openTelemetryFactory(
         final OpenTelemetryConfiguration openTelemetryConfiguration,
-        final SpanExporterFactory spanExporterFactory
+        final SpanExporterFactory spanExporterFactory,
+        final LogRecordExporterFactory logRecordExporterFactory
     ) {
-        return new OpenTelemetryFactory(openTelemetryConfiguration, spanExporterFactory);
+        return new OpenTelemetryFactory(openTelemetryConfiguration, spanExporterFactory, logRecordExporterFactory);
     }
 
     @Bean

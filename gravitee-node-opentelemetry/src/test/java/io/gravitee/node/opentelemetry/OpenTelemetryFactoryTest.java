@@ -27,6 +27,7 @@ import io.gravitee.node.api.opentelemetry.redaction.RedactionConfig;
 import io.gravitee.node.api.opentelemetry.redaction.RedactionRule;
 import io.gravitee.node.api.opentelemetry.redaction.Redactor;
 import io.gravitee.node.opentelemetry.configuration.OpenTelemetryConfiguration;
+import io.gravitee.node.opentelemetry.exporter.LogRecordExporterFactory;
 import io.gravitee.node.opentelemetry.exporter.SharedSpanExporter;
 import io.gravitee.node.opentelemetry.exporter.SpanExporterFactory;
 import io.gravitee.node.opentelemetry.tracer.instrumentation.internal.InternalInstrumenterTracerFactory;
@@ -35,8 +36,10 @@ import io.gravitee.node.opentelemetry.tracer.vertx.VertxContext;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.logs.export.LogRecordExporter;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import io.opentelemetry.sdk.testing.logs.TestLogRecordData;
 import io.opentelemetry.sdk.trace.ReadWriteSpan;
 import io.opentelemetry.sdk.trace.ReadableSpan;
 import io.opentelemetry.sdk.trace.SpanProcessor;
@@ -44,7 +47,13 @@ import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 import io.vertx.core.Vertx;
+import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpServer;
 import io.vertx.junit5.VertxExtension;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -56,6 +65,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
+import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayNameGeneration;
@@ -357,18 +367,90 @@ class OpenTelemetryFactoryTest {
         assertThat(exporter.getFinishedSpanItems()).extracting(SpanData::getName).containsExactly("my-span");
     }
 
+    @Test
+    void should_export_logs(Vertx vertx) throws Exception {
+        // Given
+        List<String> received = new CopyOnWriteArrayList<>();
+        LogRecordExporter logExporter = logExporter(vertx, received, true);
+
+        // When
+        CompletableResultCode result = logExporter
+            .export(List.of(TestLogRecordData.builder().setBody("made-up body").build()))
+            .join(5, SECONDS);
+
+        // Then
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(received)
+            .singleElement()
+            .satisfies(request -> assertThat(request).startsWith("gzip ").contains("made-up body"));
+        logExporter.shutdown();
+    }
+
+    @Test
+    void should_refuse_the_logs_when_traces_are_disabled(Vertx vertx) throws Exception {
+        // Given
+        List<String> received = new CopyOnWriteArrayList<>();
+        LogRecordExporter logExporter = logExporter(vertx, received, false);
+
+        // When
+        CompletableResultCode result = logExporter
+            .export(List.of(TestLogRecordData.builder().setBody("made-up body").build()))
+            .join(5, SECONDS);
+
+        // Then
+        assertThat(result.isDone()).isTrue();
+        assertThat(result.isSuccess()).isFalse();
+        assertThat(received).isEmpty();
+        logExporter.shutdown();
+    }
+
+    private LogRecordExporter logExporter(Vertx vertx, List<String> received, boolean tracesEnabled) throws Exception {
+        HttpServer collector = vertx
+            .createHttpServer()
+            .requestHandler(request ->
+                request.bodyHandler(body -> {
+                    received.add(request.getHeader("Content-Encoding") + " " + gunzip(body));
+                    request.response().end();
+                })
+            )
+            .listen(0)
+            .toCompletionStage()
+            .toCompletableFuture()
+            .get(5, SECONDS);
+        var configuration = OpenTelemetryConfiguration.builder()
+            .tracesEnabled(tracesEnabled)
+            .environment(new MockEnvironment())
+            .logsEndpoint("http://localhost:" + collector.actualPort() + "/v1/logs")
+            .compression("gzip")
+            .timeout(2_000)
+            .build();
+        return new OpenTelemetryFactory(
+            configuration,
+            new InMemorySpanExporterFactory(configuration, exporter),
+            new LogRecordExporterFactory(configuration, vertx)
+        ).createLogRecordExporter();
+    }
+
+    private static String gunzip(Buffer body) {
+        try (var content = new GZIPInputStream(new ByteArrayInputStream(body.getBytes()))) {
+            return new String(content.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     private OpenTelemetryFactory factory(boolean tracesEnabled) {
         return factory(tracesEnabled, exporter);
     }
 
     private static OpenTelemetryFactory factory(boolean tracesEnabled, SpanExporter spanExporter) {
         var configuration = OpenTelemetryConfiguration.builder().tracesEnabled(tracesEnabled).environment(new MockEnvironment()).build();
-        return new OpenTelemetryFactory(configuration, new InMemorySpanExporterFactory(configuration, spanExporter));
+        return new OpenTelemetryFactory(configuration, new InMemorySpanExporterFactory(configuration, spanExporter), null);
     }
 
     private OpenTelemetryFactory factory(MockEnvironment environment) {
         var configuration = OpenTelemetryConfiguration.builder().tracesEnabled(true).environment(environment).build();
-        return new OpenTelemetryFactory(configuration, new InMemorySpanExporterFactory(configuration, exporter));
+        return new OpenTelemetryFactory(configuration, new InMemorySpanExporterFactory(configuration, exporter), null);
     }
 
     private Tracer start(Tracer tracer) throws Exception {
