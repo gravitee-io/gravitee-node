@@ -16,18 +16,33 @@
 package io.gravitee.node.opentelemetry.exporter.redact;
 
 import io.gravitee.node.api.opentelemetry.redaction.RedactionConfig;
+import io.gravitee.node.api.opentelemetry.redaction.RedactionException;
+import io.gravitee.node.api.opentelemetry.redaction.RedactionTimeoutException;
+import io.gravitee.node.api.opentelemetry.redaction.Redactor;
+import io.gravitee.node.opentelemetry.exporter.redact.TimeLimitedText.Deadline;
+import io.gravitee.node.opentelemetry.exporter.redact.TimeLimitedText.DeadlineExceededException;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
 import io.opentelemetry.sdk.trace.data.EventData;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 
-final class SpanAttributeRedactor {
+public final class SpanAttributeRedactor implements Redactor {
+
+    private static final Duration MAX_DURATION = Duration.ofSeconds(1);
 
     private final List<CompiledRedactionRule> rules;
+    private final Duration maxDuration;
 
-    SpanAttributeRedactor(RedactionConfig config) {
+    public SpanAttributeRedactor(RedactionConfig config) {
+        this(config, MAX_DURATION);
+    }
+
+    SpanAttributeRedactor(RedactionConfig config, Duration maxDuration) {
+        this.maxDuration = maxDuration;
         String defaultReplacement = config.defaultReplacement();
         this.rules = config
             .rules()
@@ -38,6 +53,20 @@ final class SpanAttributeRedactor {
 
     boolean hasRules() {
         return !rules.isEmpty();
+    }
+
+    @Override
+    public String redact(String name, String value) {
+        try {
+            Deadline deadline = Deadline.in(maxDuration);
+            String redacted = applyRules(name, value, text -> text == null ? null : new TimeLimitedText(text, deadline));
+            return redacted != null ? redacted : value;
+        } catch (DeadlineExceededException e) {
+            throw new RedactionTimeoutException(name, e);
+        } catch (RuntimeException | StackOverflowError e) {
+            // A regex with a repeated group can exhaust the stack on a long value
+            throw new RedactionException(name, e);
+        }
     }
 
     List<EventData> redactEvents(List<EventData> events) {
@@ -85,7 +114,7 @@ final class SpanAttributeRedactor {
         AttributesBuilder builder = Attributes.builder();
         for (var entry : map.entrySet()) {
             String strValue = valueAsString(entry.getValue());
-            String redacted = applyRules(entry.getKey().getKey(), strValue);
+            String redacted = applyRules(entry.getKey().getKey(), strValue, text -> text);
             if (redacted != null) {
                 builder.put(AttributeKey.stringKey(entry.getKey().getKey()), redacted);
             } else {
@@ -112,13 +141,16 @@ final class SpanAttributeRedactor {
     /**
      * Applies every matching rule in order, so that several rules can each mask their own part of a value.
      * A rule masking the whole value ends the chain. Returns {@code null} when no rule matched.
+     *
+     * @param readableValue gives the text the value patterns read
      */
-    private String applyRules(String attributeKey, String attributeValue) {
+    private String applyRules(String attributeKey, String attributeValue, Function<String, CharSequence> readableValue) {
         String current = attributeValue;
         boolean matched = false;
         for (CompiledRedactionRule rule : rules) {
-            if (rule.shouldRedact(attributeKey, current)) {
-                current = rule.applyRedaction(current);
+            CharSequence readable = readableValue.apply(current);
+            if (rule.shouldRedact(attributeKey, current, readable)) {
+                current = rule.applyRedaction(current, readable);
                 matched = true;
                 if (!rule.redactsGroupOnly()) {
                     break;

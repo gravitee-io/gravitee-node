@@ -17,14 +17,19 @@ package io.gravitee.node.opentelemetry.exporter.redact;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import io.gravitee.node.api.opentelemetry.redaction.MaskingStrategy;
 import io.gravitee.node.api.opentelemetry.redaction.PartialMaskingStrategy;
 import io.gravitee.node.api.opentelemetry.redaction.RedactionConfig;
+import io.gravitee.node.api.opentelemetry.redaction.RedactionException;
 import io.gravitee.node.api.opentelemetry.redaction.RedactionRule;
+import io.gravitee.node.api.opentelemetry.redaction.RedactionTimeoutException;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.sdk.trace.data.EventData;
+import java.time.Duration;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.DisplayNameGeneration;
@@ -43,6 +48,92 @@ class SpanAttributeRedactorTest {
         var attrs = Attributes.of(AttributeKey.stringKey("foo"), "bar");
 
         assertThat(redactor.redact(attrs)).isSameAs(attrs);
+    }
+
+    @Nested
+    class ValueOutsideASpan {
+
+        @Test
+        void should_apply_every_matching_rule() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(
+                    List.of(
+                        new RedactionRule("http.response.body", MaskingStrategy.DEFAULT, "\"password\":\"(?<redact>[^\"]*)\""),
+                        new RedactionRule("http.response.body", MaskingStrategy.DEFAULT, "\"token\":\"(?<redact>[^\"]*)\"")
+                    )
+                )
+            );
+
+            // When
+            String redacted = redactor.redact("http.response.body", "{\"password\":\"one\",\"token\":\"two\",\"name\":\"three\"}");
+
+            // Then
+            assertThat(redacted).isEqualTo("{\"password\":\"[REDACTED]\",\"token\":\"[REDACTED]\",\"name\":\"three\"}");
+        }
+
+        @Test
+        void should_return_the_same_value_when_no_rule_matches() {
+            // Given
+            var redactor = redactor("http.response.body");
+            String value = "{\"name\":\"three\"}";
+
+            // When
+            String redacted = redactor.redact("http.request.body", value);
+
+            // Then
+            assertThat(redacted).isSameAs(value);
+        }
+
+        @Test
+        void should_give_up_when_the_rules_take_too_long() {
+            // Given
+            // Ordinary pattern, but a long word makes it start again at each character: about 5 minutes on this one
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("http.request.body", MaskingStrategy.DEFAULT, "\\w+@\\w+\\.com"))),
+                Duration.ofMillis(200)
+            );
+            String value = "a".repeat(1_000_000);
+
+            // When
+            Throwable failure = assertTimeoutPreemptively(Duration.ofSeconds(10), () ->
+                catchThrowable(() -> redactor.redact("http.request.body", value))
+            );
+
+            // Then
+            assertThat(failure).isInstanceOf(RedactionTimeoutException.class).hasMessage("Unable to redact 'http.request.body'");
+        }
+
+        @Test
+        void should_fail_without_the_value_when_a_rule_cannot_be_evaluated() {
+            // Given
+            var redactor = redactor("http.request.body");
+
+            // When
+            Throwable failure = catchThrowable(() -> redactor.redact(null, "made-up-secret"));
+
+            // Then
+            assertThat(failure).isInstanceOf(RedactionException.class).hasCauseInstanceOf(NullPointerException.class);
+            assertThat(failure).hasMessageNotContaining("made-up-secret");
+        }
+
+        @Test
+        void should_fail_without_the_value_when_a_rule_fails() {
+            // Given
+            var redactor = new SpanAttributeRedactor(
+                new RedactionConfig(List.of(new RedactionRule("http.request.body", MaskingStrategy.fullMask("x"), "(?:a|b)+c")))
+            );
+            String value = "made-up-secret" + "ab".repeat(500_000);
+
+            // When
+            Throwable failure = catchThrowable(() -> redactor.redact("http.request.body", value));
+
+            // Then
+            assertThat(failure)
+                .isInstanceOf(RedactionException.class)
+                .hasMessage("Unable to redact 'http.request.body'")
+                .hasRootCauseInstanceOf(StackOverflowError.class);
+        }
     }
 
     @Test
