@@ -1,3 +1,10 @@
+## [9.28.2](https://github.com/gravitee-io/gravitee-node/compare/9.28.1...9.28.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* **vertx:** resolve the TCP client host name algorithm from SslOptions ([ef723dc](https://github.com/gravitee-io/gravitee-node/commit/ef723dccf4ad586e0c52b682ba5646d4d053d707))
+
 ## [9.28.1](https://github.com/gravitee-io/gravitee-node/compare/9.28.0...9.28.1) (2026-12-18)
 
 
