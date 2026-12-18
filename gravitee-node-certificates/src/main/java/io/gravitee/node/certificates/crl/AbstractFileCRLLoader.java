@@ -15,27 +15,29 @@
  */
 package io.gravitee.node.certificates.crl;
 
-import com.sun.nio.file.SensitivityWatchEventModifier;
 import io.gravitee.node.api.certificate.CRLLoader;
 import io.gravitee.node.api.certificate.CRLLoaderOptions;
+import io.gravitee.node.certificates.watch.FileChangeWatcher;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
 import java.security.cert.CRL;
+import java.security.cert.CRLException;
 import java.security.cert.CertificateFactory;
+import java.time.Instant;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.annotation.Nonnull;
 import lombok.CustomLog;
 
 /**
  * Abstract base class for file-based CRL loaders providing common functionality for watching and loading CRLs from the filesystem.
- * Subclasses must implement path validation, loading logic, and specify which paths should trigger reloads.
+ * Subclasses must implement path validation, loading logic, and specify which directory and files are watched.
  *
  * @author Guillaume SALA (guillaume.sala at graviteesource.com)
  * @author GraviteeSource Team
@@ -46,16 +48,13 @@ public abstract class AbstractFileCRLLoader implements CRLLoader {
     protected final String id;
     protected final Path path;
     protected final boolean watch;
-    protected final ExecutorService executor;
-    protected WatchService watchService;
-    protected volatile boolean started;
     protected volatile Consumer<List<CRL>> handler;
+    private FileChangeWatcher.Registration watchRegistration;
 
     protected AbstractFileCRLLoader(String id, CRLLoaderOptions options, Path path) {
         this.id = id;
         this.path = path;
         this.watch = options.isWatch();
-        this.executor = watch ? Executors.newSingleThreadExecutor(r -> new Thread(r, "gio.crl-watcher-" + id)) : null;
     }
 
     @Override
@@ -72,6 +71,7 @@ public abstract class AbstractFileCRLLoader implements CRLLoader {
         }
 
         log.debug("Initializing CRL loader [{}] for: {}, watch: {}", id, path, watch);
+        Instant loadStartedAt = Instant.now();
 
         if (Files.exists(path) && validatePath()) {
             load();
@@ -81,38 +81,21 @@ public abstract class AbstractFileCRLLoader implements CRLLoader {
         }
 
         if (watch) {
-            started = true;
-            startWatchService();
+            watchRegistration = FileChangeWatcher.shared().watch(
+                id,
+                List.of(getWatchDirectory()),
+                this::watchedFiles,
+                loadStartedAt,
+                this::reload
+            );
         }
     }
 
     @Override
     public void stop() {
-        if (!watch) {
-            return;
-        }
-
-        started = false;
-        if (executor != null) {
-            executor.shutdown();
-            try {
-                if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                    log.warn("CRL loader [{}] executor did not terminate in time, forcing shutdown", id);
-                    executor.shutdownNow();
-                }
-            } catch (InterruptedException e) {
-                log.warn("CRL loader [{}] interrupted while waiting for executor to terminate", id, e);
-                executor.shutdownNow();
-                Thread.currentThread().interrupt();
-            }
-        }
-
-        if (watchService != null) {
-            try {
-                watchService.close();
-            } catch (IOException e) {
-                log.error("CRL loader [{}] error closing watch service", id, e);
-            }
+        if (watchRegistration != null) {
+            watchRegistration.close();
+            watchRegistration = null;
         }
     }
 
@@ -125,17 +108,37 @@ public abstract class AbstractFileCRLLoader implements CRLLoader {
 
     protected abstract void load();
 
+    /**
+     * Loads the CRLs again after a file change. Unlike {@link #load()}, a missing or unreadable CRL throws: the current
+     * CRLs stay active and the reload is retried, instead of revocation being turned off.
+     */
+    protected abstract void reload() throws Exception;
+
     protected abstract Path getWatchDirectory();
 
-    protected abstract boolean shouldReload(Path changedPath);
+    /**
+     * @return the files the CRLs are loaded from. A change of what they resolve to triggers a reload.
+     */
+    protected abstract Collection<Path> watchedFiles();
 
     protected CRL loadSingleCRL(Path file) {
-        try (InputStream in = Files.newInputStream(file)) {
-            CertificateFactory cf = CertificateFactory.getInstance("X.509");
-            return cf.generateCRL(in);
+        try {
+            return readCRL(file);
         } catch (Exception e) {
             log.debug("Unable to load CRL from file: {}, error: {}", file, e.getMessage());
             return null;
+        }
+    }
+
+    protected CRL readCRL(Path file) throws IOException, GeneralSecurityException {
+        try (InputStream in = Files.newInputStream(file)) {
+            CRL crl = CertificateFactory.getInstance("X.509").generateCRL(in);
+            if (crl == null) {
+                throw new CRLException("No CRL found in " + file);
+            }
+            return crl;
+        } catch (CRLException e) {
+            throw new CRLException("Invalid CRL in " + file + ": " + e.getMessage(), e);
         }
     }
 
@@ -143,61 +146,5 @@ public abstract class AbstractFileCRLLoader implements CRLLoader {
         if (handler != null) {
             handler.accept(crls);
         }
-    }
-
-    private void startWatchService() {
-        try {
-            this.watchService = FileSystems.getDefault().newWatchService();
-            Path dirToWatch = getWatchDirectory();
-
-            if (dirToWatch == null) {
-                dirToWatch = Paths.get(".");
-            }
-
-            dirToWatch.register(
-                watchService,
-                new WatchEvent.Kind[] {
-                    StandardWatchEventKinds.ENTRY_CREATE,
-                    StandardWatchEventKinds.ENTRY_MODIFY,
-                    StandardWatchEventKinds.ENTRY_DELETE,
-                },
-                SensitivityWatchEventModifier.HIGH
-            );
-            startWatch();
-        } catch (IOException e) {
-            log.error("CRL loader [{}] unable to watch path: {}", id, path, e);
-        }
-    }
-
-    private void startWatch() {
-        executor.execute(() -> {
-            try {
-                log.info("CRL loader [{}] start watching path: {}", id, path);
-                WatchKey watchKey;
-                while (started) {
-                    watchKey = watchService.poll(200, TimeUnit.MILLISECONDS);
-                    if (watchKey != null) {
-                        boolean shouldReload = watchKey.pollEvents().stream().map(this::getPathFromWatchEvent).anyMatch(this::shouldReload);
-
-                        if (shouldReload) {
-                            log.info("CRL loader [{}] change detected, reloading", id);
-                            load();
-                        }
-
-                        if (!watchKey.reset()) {
-                            break;
-                        }
-                    }
-                }
-            } catch (InterruptedException ie) {
-                log.info("CRL loader [{}] watch has been stopped", id);
-                Thread.currentThread().interrupt();
-            }
-        });
-    }
-
-    @SuppressWarnings("unchecked")
-    private Path getPathFromWatchEvent(WatchEvent<?> watchEvent) {
-        return ((WatchEvent<Path>) watchEvent).context();
     }
 }

@@ -24,7 +24,10 @@ import io.gravitee.node.api.certificate.CRLLoaderOptions;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.security.cert.CRL;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -68,6 +71,12 @@ class FolderCRLLoaderTest {
         Path tempDirectory = Files.createTempDirectory("gio");
         Files.copy(Path.of(getPath("crl-empty.pem")), tempDirectory.resolve("crl-empty.pem"));
         Files.copy(Path.of(getPath("crl-with-revocations.pem")), tempDirectory.resolve("crl-with-revocations.pem"));
+        // Written well before the load: only a later change may trigger a reload.
+        Files.setLastModifiedTime(tempDirectory.resolve("crl-empty.pem"), FileTime.from(Instant.now().minus(1, ChronoUnit.MINUTES)));
+        Files.setLastModifiedTime(
+            tempDirectory.resolve("crl-with-revocations.pem"),
+            FileTime.from(Instant.now().minus(1, ChronoUnit.MINUTES))
+        );
 
         CRLLoaderOptions options = CRLLoaderOptions.builder().path(tempDirectory.toString()).watch(true).build();
 
