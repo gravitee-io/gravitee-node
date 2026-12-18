@@ -23,7 +23,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.security.cert.CRL;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -75,6 +78,8 @@ class FileCRLLoaderTest {
         Path tempDirectory = Files.createTempDirectory("gio");
         Path target = tempDirectory.resolve("crl-empty.pem");
         Files.copy(Path.of(getPath("crl-empty.pem")), target);
+        // Written well before the load: only a later change may trigger a reload.
+        Files.setLastModifiedTime(target, FileTime.from(Instant.now().minus(1, ChronoUnit.MINUTES)));
 
         cut = new FileCRLLoader(CRLLoaderOptions.builder().path(target.toString()).watch(true).build());
         List<CRL> crls = new ArrayList<>();
