@@ -5,11 +5,13 @@ import static io.gravitee.node.api.license.License.REFERENCE_TYPE_PLATFORM;
 
 import io.gravitee.node.api.configuration.Configuration;
 import io.gravitee.node.api.license.*;
+import io.gravitee.node.certificates.watch.FileChangeWatcher;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.*;
+import java.time.Instant;
 import java.util.Base64;
-import java.util.concurrent.TimeUnit;
+import java.util.List;
 import java.util.function.Consumer;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
@@ -38,11 +40,18 @@ public class DefaultLicenseFetcher implements LicenseFetcher {
     private final Configuration configuration;
     private final LicenseFactory licenseFactory;
     private Consumer<License> onChange;
-    private LicenseWatcher licenseWatcher;
+    private FileChangeWatcher.Registration licenseWatch;
+    private volatile Instant lastFetchStartedAt;
 
     @Override
     public License fetch() throws InvalidLicenseException, MalformedLicenseException {
-        return readLicense();
+        lastFetchStartedAt = Instant.now();
+        try {
+            return readLicense();
+        } catch (IOException e) {
+            log.info("No license file found. Some plugins may be disabled");
+            return null;
+        }
     }
 
     @Override
@@ -53,26 +62,35 @@ public class DefaultLicenseFetcher implements LicenseFetcher {
 
     @Override
     public void stopWatch() {
-        if (licenseWatcher != null) {
-            licenseWatcher.close();
+        if (licenseWatch != null) {
+            licenseWatch.close();
+            licenseWatch = null;
         }
     }
 
-    private License readLicense() throws InvalidLicenseException, MalformedLicenseException {
+    private License readLicense() throws InvalidLicenseException, MalformedLicenseException, IOException {
         final String licenseKey = configuration.getProperty(GRAVITEE_LICENSE_KEY);
 
         if (StringUtils.hasLength(licenseKey)) {
             return licenseFactory.create(REFERENCE_TYPE_PLATFORM, REFERENCE_ID_PLATFORM, Base64.getDecoder().decode(licenseKey));
         }
 
-        try {
-            final String licenseFile = getLicenseFile();
-            return licenseFactory.create(REFERENCE_TYPE_PLATFORM, REFERENCE_ID_PLATFORM, Files.readAllBytes(Paths.get(licenseFile)));
-        } catch (IOException e) {
-            log.info("No license file found. Some plugins may be disabled");
-        }
+        final String licenseFile = getLicenseFile();
+        return licenseFactory.create(REFERENCE_TYPE_PLATFORM, REFERENCE_ID_PLATFORM, Files.readAllBytes(Paths.get(licenseFile)));
+    }
 
-        return null;
+    /**
+     * Reads the license after a file change. A file that exists but cannot be read is a failure, so that the watcher keeps
+     * the current license and retries, instead of a missing license.
+     */
+    private License reloadLicense() throws InvalidLicenseException, MalformedLicenseException, IOException {
+        lastFetchStartedAt = Instant.now();
+        try {
+            return readLicense();
+        } catch (NoSuchFileException e) {
+            log.info("No license file found. Some plugins may be disabled");
+            return null;
+        }
     }
 
     private String getLicenseFile() {
@@ -88,67 +106,17 @@ public class DefaultLicenseFetcher implements LicenseFetcher {
     private void startLicenseWatcher() {
         String licenseKey = configuration.getProperty(GRAVITEE_LICENSE_KEY);
         if (!StringUtils.hasLength(licenseKey)) {
-            licenseWatcher = new LicenseWatcher(new File(getLicenseFile()));
-            licenseWatcher.setName("gravitee-license-watcher");
-            licenseWatcher.start();
-        }
-    }
-
-    private class LicenseWatcher extends Thread {
-
-        private final File file;
-        private boolean stopped = false;
-
-        LicenseWatcher(File file) {
-            this.file = file;
-        }
-
-        @Override
-        public void run() {
-            log.debug("Watching license for next changes: {}", file.getAbsolutePath());
-
-            try (WatchService watcher = FileSystems.getDefault().newWatchService()) {
-                Path path = file.toPath().getParent();
-                path.register(watcher, StandardWatchEventKinds.ENTRY_MODIFY);
-                while (!stopped) {
-                    WatchKey watchKey;
-                    try {
-                        watchKey = watcher.poll(1, TimeUnit.SECONDS);
-                    } catch (InterruptedException e) {
-                        return;
-                    }
-                    if (watchKey == null) {
-                        Thread.yield();
-                        continue;
-                    }
-
-                    for (WatchEvent<?> event : watchKey.pollEvents()) {
-                        WatchEvent.Kind<?> kind = event.kind();
-
-                        @SuppressWarnings("unchecked")
-                        WatchEvent<Path> ev = (WatchEvent<Path>) event;
-                        Path filename = ev.context();
-
-                        if (kind == StandardWatchEventKinds.OVERFLOW) {
-                            Thread.yield();
-                            continue;
-                        } else if (kind == StandardWatchEventKinds.ENTRY_MODIFY && filename.toString().equals(file.getName())) {
-                            onChange.accept(fetch());
-                        }
-                        boolean valid = watchKey.reset();
-                        if (!valid) {
-                            break;
-                        }
-                    }
-                    Thread.yield();
-                }
-            } catch (Exception e) {
-                log.debug("An error occurred while watching license file", e);
-            }
-        }
-
-        void close() {
-            stopped = true;
+            Path licenseFile = Paths.get(getLicenseFile()).toAbsolutePath();
+            // A license that cannot be read or is invalid keeps the current one: the watcher retries later.
+            // Without a prior fetch, nothing was loaded: any existing file is then reloaded.
+            Instant loadStartedAt = lastFetchStartedAt != null ? lastFetchStartedAt : Instant.EPOCH;
+            licenseWatch = FileChangeWatcher.shared().watch(
+                "license",
+                List.of(licenseFile.getParent()),
+                () -> List.of(licenseFile),
+                loadStartedAt,
+                () -> onChange.accept(reloadLicense())
+            );
         }
     }
 }
