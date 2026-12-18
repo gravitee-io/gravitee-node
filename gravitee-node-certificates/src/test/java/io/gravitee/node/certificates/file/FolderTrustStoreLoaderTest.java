@@ -28,7 +28,10 @@ import io.gravitee.node.api.certificate.TrustStoreLoaderOptions;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.security.KeyStoreException;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -101,6 +104,11 @@ class FolderTrustStoreLoaderTest {
             .forEach(file -> {
                 try {
                     Files.copy(file, tempDirectory.resolve(file.getFileName()));
+                    // Written well before the load: only a later change may trigger a reload.
+                    Files.setLastModifiedTime(
+                        tempDirectory.resolve(file.getFileName()),
+                        FileTime.from(Instant.now().minus(1, ChronoUnit.MINUTES))
+                    );
                 } catch (IOException e) {
                     throw new RuntimeException(e);
                 }
