@@ -1,3 +1,13 @@
+# [10.0.0-alpha.6](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.5...10.0.0-alpha.6) (2026-12-18)
+
+
+### Bug Fixes
+
+* **certificates:** add a shared file change watcher that detects Kubernetes volume updates ([a23e3f8](https://github.com/gravitee-io/gravitee-node/commit/a23e3f87fd26af477ff2bf9c2fa78c4707b82ca4))
+* **certificates:** reload CRLs on Kubernetes volume updates ([1f071ea](https://github.com/gravitee-io/gravitee-node/commit/1f071ea5d3932d4ed44b84155d4c8897ba504ba1))
+* **certificates:** reload keystores and truststores on Kubernetes volume updates ([8724fc6](https://github.com/gravitee-io/gravitee-node/commit/8724fc6df5b4dc88810f45fbc2b8bca633e58f56))
+* **license:** reload the license on Kubernetes volume updates and keep watching after a failure ([e80f07b](https://github.com/gravitee-io/gravitee-node/commit/e80f07b94c134b30c772486a51dadb10a1fbb454))
+
 # [10.0.0-alpha.5](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.4...10.0.0-alpha.5) (2026-12-17)
 
 
