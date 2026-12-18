@@ -89,7 +89,7 @@ public class LicenseLoaderService extends AbstractService<LicenseLoaderService> 
         log.info(sb.toString());
     }
 
-    private void stopNode() {
+    void stopNode() {
         System.exit(0);
     }
 }
