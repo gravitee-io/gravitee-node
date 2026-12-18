@@ -1,3 +1,13 @@
+## [8.4.1](https://github.com/gravitee-io/gravitee-node/compare/8.4.0...8.4.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **certificates:** add a shared file change watcher that detects Kubernetes volume updates ([ddbb9ec](https://github.com/gravitee-io/gravitee-node/commit/ddbb9ec9deb75019ffa0cb8f41fca3359ac75e75))
+* **certificates:** reload CRLs on Kubernetes volume updates ([608f1d3](https://github.com/gravitee-io/gravitee-node/commit/608f1d33dc1a6bf46561be19e5937decc129888b))
+* **certificates:** reload keystores and truststores on Kubernetes volume updates ([aa2553a](https://github.com/gravitee-io/gravitee-node/commit/aa2553a3df0d800433fb742384aafaa3364ffd8a))
+* **license:** reload the license on Kubernetes volume updates and keep watching after a failure ([b023a34](https://github.com/gravitee-io/gravitee-node/commit/b023a348b24a942dd37fa24c34eb850a48424462))
+
 # [8.4.0](https://github.com/gravitee-io/gravitee-node/compare/8.3.3...8.4.0) (2026-12-01)
 
 
