@@ -15,6 +15,9 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.Optional;
 import java.util.Timer;
@@ -159,6 +162,9 @@ class DefaultLicenseFetcherTest {
             licence.toFile().deleteOnExit();
 
             System.setProperty(GRAVITEE_LICENSE_PROPERTY, licence.toFile().getAbsolutePath());
+            // Written well before the initial fetch, as the LicenseLoaderService does it: only a later change may trigger a reload.
+            Files.setLastModifiedTime(licence, FileTime.from(Instant.now().minus(1, ChronoUnit.MINUTES)));
+            cut.fetch();
 
             cut.startWatch(updatedLicense -> {});
 
