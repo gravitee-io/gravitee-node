@@ -15,12 +15,12 @@
  */
 package io.gravitee.node.certificates.file;
 
-import com.sun.nio.file.SensitivityWatchEventModifier;
 import io.gravitee.common.util.KeyStoreUtils;
 import io.gravitee.node.api.certificate.AbstractStoreLoaderOptions;
 import io.gravitee.node.api.certificate.KeyStoreEvent;
 import io.gravitee.node.api.certificate.KeyStoreProcessingException;
 import io.gravitee.node.certificates.AbstractKeyStoreLoader;
+import io.gravitee.node.certificates.watch.FileChangeWatcher;
 import java.io.IOException;
 import java.nio.file.*;
 import java.security.KeyStore;
@@ -28,14 +28,11 @@ import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
 import java.security.UnrecoverableEntryException;
 import java.security.cert.CertificateException;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
-import java.util.Optional;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Predicate;
 import lombok.CustomLog;
 
 /**
@@ -45,40 +42,46 @@ import lombok.CustomLog;
 @CustomLog
 public abstract class AbstractFileKeyStoreLoader<O extends AbstractStoreLoaderOptions> extends AbstractKeyStoreLoader<O> {
 
-    private final ExecutorService executor;
-
     private final List<Path> filesToWatch;
-    private boolean started;
     private KeyStore keyStore;
+    private FileChangeWatcher.Registration watchRegistration;
 
     protected record LoadResult(KeyStore keyStore, List<Path> paths) {}
 
     protected AbstractFileKeyStoreLoader(O options) {
         super(options);
-        this.executor = Executors.newSingleThreadExecutor(r -> new Thread(r, "gio.file-cert-watcher"));
         this.filesToWatch = new ArrayList<>();
     }
 
     public void start() {
         log.debug("Initializing file keystore certificates.");
+        Instant loadStartedAt = Instant.now();
         load();
-        started = true;
-        if (options.isWatch() && !filesToWatch.isEmpty()) {
-            try {
-                WatchService watchService = prepareWatch();
-                startWatch(watchService);
-            } catch (IOException e) {
-                log.error("Unable to watch the keystore files.", e);
+        if (options.isWatch()) {
+            Collection<Path> directories = watchedDirectories();
+            if (!directories.isEmpty()) {
+                String name = getClass().getSimpleName() + " " + id();
+                watchRegistration = FileChangeWatcher.shared().watch(name, directories, this::watchedFiles, loadStartedAt, this::reload);
             }
         }
     }
 
     public void stop() {
-        started = false;
-        executor.shutdown();
+        if (watchRegistration != null) {
+            watchRegistration.close();
+            watchRegistration = null;
+        }
     }
 
     final void load() {
+        load(false);
+    }
+
+    private void reload() {
+        load(true);
+    }
+
+    private void load(boolean reload) {
         if (options.getType().equalsIgnoreCase(CERTIFICATE_FORMAT_JKS) || options.getType().equalsIgnoreCase(CERTIFICATE_FORMAT_PKCS12)) {
             LoadResult loadResult = loadFromKeyStore();
             this.keyStore = loadResult.keyStore();
@@ -87,6 +90,9 @@ public abstract class AbstractFileKeyStoreLoader<O extends AbstractStoreLoaderOp
             options.getType().equalsIgnoreCase(CERTIFICATE_FORMAT_PEM) || options.getType().equalsIgnoreCase(CERTIFICATE_FORMAT_PEM_FOLDER)
         ) {
             LoadResult loadResult = loadFromPems();
+            if (reload) {
+                requireEntries(loadResult);
+            }
             this.keyStore = loadResult.keyStore();
             setFilesToWatch(loadResult.paths());
         }
@@ -94,6 +100,41 @@ public abstract class AbstractFileKeyStoreLoader<O extends AbstractStoreLoaderOp
         if (keyStore != null) {
             String loaderId = id();
             onEvent(new KeyStoreEvent.LoadEvent(loaderId, keyStore, getPassword()));
+        }
+    }
+
+    /**
+     * A PEM file being rewritten, or holding no certificate, loads into an empty keystore without error. Once running,
+     * replacing the current keystore with an empty one would refuse every peer: count it as a failed reload instead.
+     * A folder emptied of its files is deliberate, and loads an empty keystore.
+     */
+    private static void requireEntries(LoadResult loadResult) {
+        if (loadResult.paths().isEmpty()) {
+            return;
+        }
+        try {
+            if (loadResult.keyStore() == null || loadResult.keyStore().size() == 0) {
+                throw new KeyStoreProcessingException("No certificate found in " + loadResult.paths() + ", keeping the current keystore");
+            }
+        } catch (KeyStoreException e) {
+            throw new KeyStoreProcessingException("Unable to read the reloaded keystore", e);
+        }
+    }
+
+    /**
+     * Loading several PEM files into one truststore accepts a file that holds no certificate: the CAs it held are silently
+     * dropped. Name such files, so that a partial update is visible.
+     */
+    protected void warnFilesWithoutCertificate(List<Path> files) {
+        for (Path file : files) {
+            try {
+                KeyStore single = KeyStoreUtils.initFromPemCertificateFiles(List.of(file.toString()), getPassword());
+                if (single.size() == 0) {
+                    log.warn("No certificate found in {}, it adds nothing to the truststore", file);
+                }
+            } catch (Exception e) {
+                log.warn("Unable to read certificates from {}: {}", file, e.getMessage());
+            }
         }
     }
 
@@ -150,60 +191,18 @@ public abstract class AbstractFileKeyStoreLoader<O extends AbstractStoreLoaderOp
 
     protected abstract String getKeyStoreLoadingErrorMessage();
 
-    private WatchService prepareWatch() throws IOException {
-        final WatchService watcherService = FileSystems.getDefault().newWatchService();
-
-        // Extract the list of path to watch from the list of files to watch (note: we can only watch folder, not files directly).
-        final List<Path> watchedPaths = filesToWatch.stream().map(Path::getParent).distinct().toList();
-
-        for (Path path : watchedPaths) {
-            path.register(
-                watcherService,
-                new WatchEvent.Kind[] { StandardWatchEventKinds.ENTRY_MODIFY },
-                SensitivityWatchEventModifier.HIGH
-            );
-        }
-
-        return watcherService;
+    /**
+     * @return the directories whose events trigger a check of {@link #watchedFiles()}.
+     */
+    protected Collection<Path> watchedDirectories() {
+        return filesToWatch.stream().map(Path::toAbsolutePath).map(Path::getParent).distinct().toList();
     }
 
-    private void startWatch(WatchService watcherService) {
-        executor.execute(() -> {
-            try {
-                log.info("Start watching files in: {}", filesToWatch.stream().map(Path::getParent).distinct().toList());
-                WatchKey watchKey;
-                while (started) {
-                    watchKey = watcherService.poll(200, TimeUnit.MILLISECONDS);
-                    if (watchKey != null) {
-                        final Optional<Path> optionalPath = watchKey
-                            .pollEvents()
-                            .stream()
-                            .map(watchEvent -> ((WatchEvent<Path>) watchEvent).context())
-                            .filter(watchGuard())
-                            .findFirst();
-
-                        if (optionalPath.isPresent()) {
-                            // In case of any changes, just reload the complete keystore.
-                            try {
-                                load();
-                            } catch (Exception e) {
-                                log.warn("Failed to reload keystore, will retry on next change", e);
-                            }
-                        }
-
-                        if (!watchKey.reset()) {
-                            break;
-                        }
-                    }
-                }
-            } catch (InterruptedException ie) {
-                log.info("Watch for keystore files has been stopped.");
-            }
-        });
-    }
-
-    protected Predicate<Path> watchGuard() {
-        return file -> filesToWatch.stream().map(Path::getFileName).anyMatch(file::equals);
+    /**
+     * @return the files the keystore is loaded from. A change of what they resolve to triggers a reload.
+     */
+    protected Collection<Path> watchedFiles() {
+        return filesToWatch;
     }
 
     private void setFilesToWatch(List<Path> paths) {

@@ -33,6 +33,7 @@ public class FileTrustStoreLoader extends AbstractFileKeyStoreLoader<TrustStoreL
             log.info("loading truststore from pem locations: {}", options.getPaths());
             KeyStore trustStore = KeyStoreUtils.initFromPemCertificateFiles(options.getPaths(), getPassword());
             List<Path> paths = options.getPaths().stream().map(FileSystems.getDefault()::getPath).toList();
+            warnFilesWithoutCertificate(paths);
             return new LoadResult(trustStore, paths);
         } else {
             throw new KeyStoreProcessingException("PEM files are required but path was not specified. Unable to configure mutual TLS.");
