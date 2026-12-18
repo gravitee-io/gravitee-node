@@ -32,8 +32,11 @@ import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.security.KeyStoreException;
 import java.security.Security;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -162,6 +165,8 @@ class FileTrustStoreLoaderTest {
         Path tempDirectory = Files.createTempDirectory("gio");
         Path target = tempDirectory.resolve("truststore1.jks");
         Files.copy(Path.of(getPath("truststore1.jks")), target);
+        // Written well before the load: only a later change may trigger a reload.
+        Files.setLastModifiedTime(target, FileTime.from(Instant.now().minus(1, ChronoUnit.MINUTES)));
 
         cut = new FileTrustStoreLoader(
             TrustStoreLoaderOptions.builder().type("JKS").password("secret").watch(true).paths(List.of(target.toString())).build()
