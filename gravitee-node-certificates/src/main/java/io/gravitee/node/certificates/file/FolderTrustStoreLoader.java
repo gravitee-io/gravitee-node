@@ -12,8 +12,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.KeyStore;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
-import java.util.function.Predicate;
 import java.util.stream.Stream;
 import lombok.CustomLog;
 
@@ -47,6 +47,7 @@ public class FolderTrustStoreLoader extends AbstractFileKeyStoreLoader<TrustStor
             }
 
             KeyStore trustStore = KeyStoreUtils.initFromPemCertificateFiles(allFiles.stream().map(Path::toString).toList(), getPassword());
+            warnFilesWithoutCertificate(allFiles);
 
             return new LoadResult(trustStore, allFiles);
         } else {
@@ -55,9 +56,26 @@ public class FolderTrustStoreLoader extends AbstractFileKeyStoreLoader<TrustStor
     }
 
     @Override
-    protected Predicate<Path> watchGuard() {
-        // we are watching all files in the directory, allowing new certs to be discovered
-        return path -> true;
+    protected Collection<Path> watchedDirectories() {
+        return directories().stream().map(Path::toAbsolutePath).toList();
+    }
+
+    @Override
+    protected Collection<Path> watchedFiles() {
+        // Every file currently in the folders, so that an added or removed certificate is a change.
+        List<Path> files = new ArrayList<>();
+        for (Path directory : directories()) {
+            try (Stream<Path> entries = Files.list(directory)) {
+                entries.filter(Files::isRegularFile).forEach(files::add);
+            } catch (IOException e) {
+                // The folder is missing or unreadable: no file, and its reappearance is a change.
+            }
+        }
+        return files;
+    }
+
+    private List<Path> directories() {
+        return options.getPaths() == null ? List.of() : options.getPaths().stream().map(FileSystems.getDefault()::getPath).toList();
     }
 
     @Override
