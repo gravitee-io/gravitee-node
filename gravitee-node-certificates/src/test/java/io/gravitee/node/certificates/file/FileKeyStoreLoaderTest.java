@@ -27,7 +27,11 @@ import io.gravitee.node.api.certificate.KeyStoreLoader;
 import io.gravitee.node.api.certificate.KeyStoreLoaderOptions;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.attribute.FileTime;
 import java.security.KeyStoreException;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -197,6 +201,8 @@ class FileKeyStoreLoaderTest {
     void should_watch_file_and_detect_changes() throws IOException, InterruptedException {
         final File tempKeyStore = File.createTempFile("gio", ".p12");
         FileCopyUtils.copy(new File(getPath("localhost.p12")), tempKeyStore);
+        // Written well before the load: only a later change may trigger a reload.
+        Files.setLastModifiedTime(tempKeyStore.toPath(), FileTime.from(Instant.now().minus(1, ChronoUnit.MINUTES)));
 
         final KeyStoreLoaderOptions options = KeyStoreLoaderOptions.builder()
             .type(KeyStoreLoader.CERTIFICATE_FORMAT_PKCS12)
