@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.cert.CRL;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
@@ -67,13 +68,20 @@ public class FileCRLLoader extends AbstractFileCRLLoader {
     }
 
     @Override
+    protected void reload() throws Exception {
+        CRL crl = readCRL(path);
+        log.info("CRL loaded CRL from file");
+        notifyHandler(List.of(crl));
+    }
+
+    @Override
     protected Path getWatchDirectory() {
         Path dirToWatch = path.getParent();
         return dirToWatch != null ? dirToWatch : Paths.get(".");
     }
 
     @Override
-    protected boolean shouldReload(Path changedPath) {
-        return changedPath.equals(path.getFileName());
+    protected Collection<Path> watchedFiles() {
+        return List.of(path);
     }
 }
