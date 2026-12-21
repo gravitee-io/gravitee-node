@@ -16,6 +16,7 @@
 package io.gravitee.node.plugin.cache.hazelcast.spring;
 
 import com.hazelcast.config.Config;
+import com.hazelcast.config.ConfigAccessor;
 import com.hazelcast.config.FileSystemXmlConfig;
 import com.hazelcast.config.FileSystemYamlConfig;
 import com.hazelcast.config.MemberAttributeConfig;
@@ -23,10 +24,12 @@ import com.hazelcast.core.Hazelcast;
 import com.hazelcast.core.HazelcastInstance;
 import com.hazelcast.instance.BuildInfoProvider;
 import com.hazelcast.spi.properties.ClusterProperty;
+import com.hazelcast.spi.properties.HazelcastProperties;
 import com.hazelcast.version.Version;
 import io.gravitee.common.util.KeyStoreUtils;
 import io.gravitee.node.api.Node;
 import java.io.FileNotFoundException;
+import lombok.CustomLog;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -36,8 +39,12 @@ import org.springframework.context.annotation.Configuration;
  * @author David BRASSELY (david.brassely at graviteesource.com)
  * @author GraviteeSource Team
  */
+@CustomLog
 @Configuration
 public class HazelcastCacheConfiguration {
+
+    private static final String CACHE_MEMBER_BIND_ANY_WARNING =
+        "Hazelcast member [{}] is configured to listen on all network interfaces. Make sure that only the other cluster members can reach its port, for example with firewall rules. Set the Hazelcast property [{}] to false to listen on a single interface.";
 
     @Value("${cache.hazelcast.config-path:${gravitee.home}/config/hazelcast-cache.xml}")
     private String hazelcastConfigFilePath;
@@ -90,6 +97,10 @@ public class HazelcastCacheConfiguration {
         memberAttributeConfig.setAttribute("gio_node_id", node.id());
         memberAttributeConfig.setAttribute("gio_node_hostname", node.hostname());
         config.setMemberAttributeConfig(memberAttributeConfig);
+        boolean bindAddressFromProvider = ConfigAccessor.getActiveMemberNetworkConfig(config).getMemberAddressProviderConfig().isEnabled();
+        if (!bindAddressFromProvider && new HazelcastProperties(config).getBoolean(ClusterProperty.SOCKET_SERVER_BIND_ANY)) {
+            log.warn(CACHE_MEMBER_BIND_ANY_WARNING, hazelcastInstanceName, ClusterProperty.SOCKET_SERVER_BIND_ANY.getName());
+        }
 
         return Hazelcast.newHazelcastInstance(config);
     }

@@ -19,20 +19,40 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.hazelcast.core.HazelcastInstance;
 import io.gravitee.common.util.KeyStoreUtils;
 import io.gravitee.node.api.Node;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayNameGeneration;
 import org.junit.jupiter.api.DisplayNameGenerator;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @DisplayNameGeneration(DisplayNameGenerator.ReplaceUnderscores.class)
 class HazelcastCacheConfigurationTest {
 
     private static final String REST_CLIENT_CA_STORE_TYPE_PROPERTY = "hazelcast.restclient.ca.storetype";
+
+    private static final String CONFIG_FILE_PATH = "src/test/resources/hazelcast-cache.xml";
+    private static final String BIND_ANY_PROPERTY = "hazelcast.socket.bind.any";
+
+    @TempDir
+    Path tempDir;
+
+    private final Logger logger = (Logger) LoggerFactory.getLogger(HazelcastCacheConfiguration.class);
+    private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
 
     private HazelcastCacheConfiguration configuration;
 
@@ -47,13 +67,17 @@ class HazelcastCacheConfigurationTest {
         when(node.hostname()).thenReturn("node-hostname");
 
         configuration = new HazelcastCacheConfiguration();
-        ReflectionTestUtils.setField(configuration, "hazelcastConfigFilePath", "src/test/resources/hazelcast-cache.xml");
+        ReflectionTestUtils.setField(configuration, "hazelcastConfigFilePath", CONFIG_FILE_PATH);
         ReflectionTestUtils.setField(configuration, "hazelcastInstanceName", "test-cache-hz-instance");
         ReflectionTestUtils.setField(configuration, "node", node);
+
+        logs.start();
+        logger.addAppender(logs);
     }
 
     @AfterEach
-    void restoreProperty() {
+    void tearDown() {
+        logger.detachAppender(logs);
         if (previousStoreType == null) {
             System.clearProperty(REST_CLIENT_CA_STORE_TYPE_PROPERTY);
         } else {
@@ -81,5 +105,96 @@ class HazelcastCacheConfigurationTest {
         } finally {
             instance.shutdown();
         }
+    }
+
+    @Test
+    void should_warn_once_when_member_binds_on_all_interfaces() throws Exception {
+        startAndStopMember();
+
+        assertThat(warnings())
+            .singleElement()
+            .satisfies(warning ->
+                assertThat(warning.getFormattedMessage())
+                    .contains("[test-cache-hz-instance]")
+                    .contains("all network interfaces")
+                    .contains("Set the Hazelcast property [hazelcast.socket.server.bind.any] to false")
+            );
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        textBlock = """
+        <network><interfaces enabled="true"><interface>127.0.0.1</interface></interfaces>                                                                              | 1
+        <properties><property name="hazelcast.socket.bind.any">false</property><property name="hazelcast.socket.server.bind.any">true</property></properties><network> | 1
+        <properties><property name="hazelcast.socket.bind.any">false</property></properties><network>                                                                  | 0
+        <properties><property name="hazelcast.socket.server.bind.any">false</property></properties><network>                                                           | 0
+        <network><member-address-provider enabled="true"><class-name>io.gravitee.node.plugin.cache.hazelcast.spring.LoopbackMemberAddressProvider</class-name></member-address-provider> | 0
+        """
+    )
+    void should_warn_only_when_the_configuration_file_binds_the_server_socket_on_all_interfaces(String networkConfig, int expectedWarnings)
+        throws Exception {
+        String xml = Files.readString(Path.of(CONFIG_FILE_PATH));
+        assertThat(xml).contains("<network>");
+        Path configFile = Files.writeString(tempDir.resolve("hazelcast.xml"), xml.replace("<network>", networkConfig));
+        ReflectionTestUtils.setField(configuration, "hazelcastConfigFilePath", configFile.toString());
+
+        startAndStopMember();
+
+        assertThat(warnings()).hasSize(expectedWarnings);
+    }
+
+    @Test
+    void should_not_warn_when_bind_any_is_disabled_by_system_property() throws Exception {
+        String previousBindAny = System.setProperty(BIND_ANY_PROPERTY, "false");
+        try {
+            startAndStopMember();
+        } finally {
+            if (previousBindAny == null) {
+                System.clearProperty(BIND_ANY_PROPERTY);
+            } else {
+                System.setProperty(BIND_ANY_PROPERTY, previousBindAny);
+            }
+        }
+
+        assertThat(warnings()).isEmpty();
+    }
+
+    @Test
+    void should_not_warn_when_an_advanced_network_member_address_provider_picks_the_bind_address() throws Exception {
+        String advancedNetwork = """
+            <advanced-network enabled="true">
+                <join>
+                    <auto-detection enabled="false"/>
+                    <multicast enabled="false"/>
+                    <tcp-ip enabled="true"><interface>127.0.0.1</interface></tcp-ip>
+                </join>
+                <member-address-provider enabled="true">
+                    <class-name>io.gravitee.node.plugin.cache.hazelcast.spring.LoopbackMemberAddressProvider</class-name>
+                </member-address-provider>
+                <member-server-socket-endpoint-config>
+                    <port auto-increment="true">5702</port>
+                </member-server-socket-endpoint-config>
+            </advanced-network>
+            """;
+        String xml = Files.readString(Path.of(CONFIG_FILE_PATH)).replaceAll("(?s)<network>.*</network>", advancedNetwork);
+        assertThat(xml).contains(advancedNetwork).doesNotContain("<network>");
+        Path configFile = Files.writeString(tempDir.resolve("hazelcast.xml"), xml);
+        ReflectionTestUtils.setField(configuration, "hazelcastConfigFilePath", configFile.toString());
+
+        startAndStopMember();
+
+        assertThat(warnings()).isEmpty();
+    }
+
+    private void startAndStopMember() throws Exception {
+        configuration.cacheHazelcastInstance().shutdown();
+    }
+
+    private List<ILoggingEvent> warnings() {
+        return logs.list
+            .stream()
+            .filter(event -> event.getLevel() == Level.WARN)
+            .toList();
     }
 }
