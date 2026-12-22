@@ -1,3 +1,10 @@
+# [10.0.0-alpha.8](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.7...10.0.0-alpha.8) (2026-12-22)
+
+
+### Features
+
+* **license:** add branded-sender pack (APIM-17252) ([c894d53](https://github.com/gravitee-io/gravitee-node/commit/c894d53a8be1282526db6437649bdb0917199cc6))
+
 # [10.0.0-alpha.7](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.6...10.0.0-alpha.7) (2026-12-18)
 
 
