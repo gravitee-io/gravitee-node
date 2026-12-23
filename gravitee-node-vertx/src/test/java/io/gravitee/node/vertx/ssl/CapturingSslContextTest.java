@@ -108,7 +108,7 @@ class CapturingSslContextTest {
     }
 
     private TlsHandshakeInfo executeJdkHttpClientHandshake(String[] namedGroups) throws Exception {
-        final HttpsServer server = HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        final HttpsServer server = HttpsServer.create(new InetSocketAddress(0), 0);
         server.setHttpsConfigurator(
             new HttpsConfigurator(serverContext) {
                 @Override

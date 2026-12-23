@@ -37,6 +37,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayNameGeneration;
 import org.junit.jupiter.api.DisplayNameGenerator;
 import org.junit.jupiter.api.Nested;
@@ -56,12 +58,24 @@ class VertxTcpClientFactoryTest {
 
     protected static final String PASSWORD = "gravitee";
 
-    private final Vertx vertx = Vertx.vertx();
+    private static Vertx vertx;
 
     @Mock
     private Configuration nodeConfiguration;
 
     private final ObjectMapper mapper = new ObjectMapper();
+
+    @BeforeAll
+    static void initVertx() {
+        vertx = Vertx.vertx();
+    }
+
+    @AfterAll
+    static void closeVertx() {
+        if (vertx != null) {
+            vertx.rxClose().blockingAwait(10, TimeUnit.SECONDS);
+        }
+    }
 
     private VertxTcpClientFactory.VertxTcpClientFactoryBuilder builder() throws Exception {
         final VertxTcpClientOptions tcpOptions = mapper.readValue(TCP_CONFIG, VertxTcpClientOptions.class);
@@ -98,19 +112,37 @@ class VertxTcpClientFactoryTest {
         final SslOptions sslOptions = new SslOptions();
         sslOptions.setHostnameVerificationAlgorithm(null);
 
-        final var vertxTcpClientFactoryBuilder = builder().sslOptions(sslOptions);
-        final var tcpClient = vertxTcpClientFactoryBuilder.build().createTcpClient();
+        final var factory = builder().sslOptions(sslOptions).build();
 
-        assertThat(tcpClient).isNotNull();
+        assertThat(factory.createNetClientOptions().getHostnameVerificationAlgorithm()).isEmpty();
+        assertThat(factory.createTcpClient()).isNotNull();
+    }
+
+    @Test
+    void should_disable_hostname_verification_when_hostnameVerificationAlgorithm_is_none() throws Exception {
+        final SslOptions sslOptions = new SslOptions();
+        sslOptions.setHostnameVerifier(true);
+        sslOptions.setHostnameVerificationAlgorithm("NONE");
+
+        final var factory = builder().sslOptions(sslOptions).build();
+        assertThat(factory.createNetClientOptions().getHostnameVerificationAlgorithm()).isEmpty();
+
+        final NetClientOptions staticOptions = new NetClientOptions();
+        VertxTcpClientFactory.configureSslClientOption(staticOptions, sslOptions);
+        assertThat(staticOptions.getHostnameVerificationAlgorithm()).isEmpty();
+
+        sslOptions.setHostnameVerificationAlgorithm("HTTPS");
+        VertxTcpClientFactory.configureSslClientOption(staticOptions, sslOptions);
+        assertThat(staticOptions.getHostnameVerificationAlgorithm()).isEqualTo("HTTPS");
     }
 
     @Test
     void should_install_capturing_ssl_engine_options_when_secured_with_null_ssl_options() throws Exception {
+        // Omit tcpOptions to also verify createNetClientOptions() guards null tcpOptions.
         final VertxTcpClientFactory factory = VertxTcpClientFactory.builder()
             .vertx(vertx)
             .nodeConfiguration(nodeConfiguration)
             .tcpTarget(VertxTcpTarget.builder().host("localhost").port(8443).secured(true).build())
-            .tcpOptions(new VertxTcpClientOptions())
             .build();
 
         when(nodeConfiguration.getProperty(TCP_SSL_OPENSSL_CONFIGURATION, Boolean.class, false)).thenReturn(false);
@@ -125,7 +157,7 @@ class VertxTcpClientFactoryTest {
         assertThat(options.isTrustAll()).isFalse();
         assertThat(options.getTrustOptions()).isNull();
         assertThat(options.getKeyCertOptions()).isNull();
-        assertThat(options.getHostnameVerificationAlgorithm()).isEqualTo("HTTPS");
+        assertThat(options.getHostnameVerificationAlgorithm()).isEmpty();
     }
 
     @Test
@@ -161,7 +193,7 @@ class VertxTcpClientFactoryTest {
     }
 
     @Test
-    void should_capture_tls_handshake_info_and_enforce_hostname_verification_by_default(@TempDir Path tempDir) throws Exception {
+    void should_capture_tls_handshake_info_and_respect_hostname_verification_algorithm(@TempDir Path tempDir) throws Exception {
         final TestPki.Ident ca = TestPki.ca("tcp-ssl-verify-ca");
         final TestPki.Ident leaf = TestPki.leaf(ca, "localhost", "localhost");
         final Path serverKeyStore = tempDir.resolve("server.p12");
@@ -178,70 +210,99 @@ class VertxTcpClientFactoryTest {
                     .setEnabledSecureTransportProtocols(Set.of("TLSv1.3"))
             )
             .connectHandler(socket -> socket.write("ok"))
-            .rxListen(0, "127.0.0.1")
+            .rxListen(0)
             .blockingGet();
 
         final PKCS12TrustStore trustStore = new PKCS12TrustStore();
         trustStore.setPath(clientTrustStore.toString());
         trustStore.setPassword("secret");
 
+        NetClient nullSslOptionsClient = null;
         NetClient verifiedClient = null;
-        NetClient optOutClient = null;
+        NetClient noneAlgorithmClient = null;
+        NetSocket nullSslOptionsSocket = null;
         NetSocket verifiedSocket = null;
-        NetSocket optOutSocket = null;
+        NetSocket noneAlgorithmSocket = null;
         try {
             lenient().when(nodeConfiguration.getProperty(TCP_SSL_OPENSSL_CONFIGURATION, Boolean.class, false)).thenReturn(false);
 
             final int port = server.actualPort();
-            final SslOptions defaultVerifySsl = SslOptions.builder().trustStore(trustStore).build();
+
+            // secured=true with sslOptions == null still installs handshake capture engine options.
+            final NetClientOptions nullSslOptions = VertxTcpClientFactory.builder()
+                .vertx(vertx)
+                .nodeConfiguration(nodeConfiguration)
+                .tcpTarget(VertxTcpTarget.builder().host("127.0.0.1").port(port).secured(true).build())
+                .build()
+                .createNetClientOptions();
+            assertThat(nullSslOptions.getSslEngineOptions()).isInstanceOf(GraviteeJdkSSLEngineOptions.class);
+            assertThat(nullSslOptions.getHostnameVerificationAlgorithm()).isEmpty();
+            // Supply only the ephemeral test CA truststore without touching the installed sslEngineOptions.
+            nullSslOptions.setTrustOptions(new PfxOptions().setPath(clientTrustStore.toString()).setPassword("secret"));
+            nullSslOptionsClient = vertx.createNetClient(nullSslOptions);
+            nullSslOptionsSocket = nullSslOptionsClient.rxConnect(port, "127.0.0.1").blockingGet();
+            assertThat(nullSslOptionsSocket.isSsl()).isTrue();
+            final TlsHandshakeInfo nullSslInfo = TlsHandshakeInfo.from(nullSslOptionsSocket.sslSession()).orElseThrow();
+            assertThat(nullSslInfo.offeredGroups()).isNotEmpty();
+            assertThat(nullSslInfo.negotiatedGroup()).isEqualTo("x25519");
+
+            // Explicit HTTPS hostname verification succeeds on certified host and rejects mismatched host.
+            final SslOptions httpsVerifySsl = SslOptions.builder().hostnameVerificationAlgorithm("HTTPS").trustStore(trustStore).build();
             verifiedClient = VertxTcpClientFactory.builder()
                 .vertx(vertx)
                 .nodeConfiguration(nodeConfiguration)
                 .tcpTarget(VertxTcpTarget.builder().host("localhost").port(port).secured(true).build())
-                .sslOptions(defaultVerifySsl)
+                .sslOptions(httpsVerifySsl)
                 .build()
                 .createTcpClient();
 
-            // Certified host succeeds and captures handshake info.
             verifiedSocket = verifiedClient.rxConnect(port, "localhost").blockingGet();
             assertThat(verifiedSocket.isSsl()).isTrue();
             final TlsHandshakeInfo info = TlsHandshakeInfo.from(verifiedSocket.sslSession()).orElseThrow();
             assertThat(info.offeredGroups()).isNotEmpty();
             assertThat(info.negotiatedGroup()).isEqualTo("x25519");
 
-            // Trusted certificate with mismatched hostname is rejected by default.
             final NetClient clientForMismatch = verifiedClient;
             assertThatThrownBy(() -> clientForMismatch.rxConnect(port, "127.0.0.1").blockingGet())
                 .rootCause()
                 .isInstanceOf(CertificateException.class);
 
-            // Explicit hostname verification opt-out allows mismatched host while still capturing handshake info.
-            final SslOptions optOutSsl = SslOptions.builder().hostnameVerifier(false).trustStore(trustStore).build();
-            final VertxTcpClientFactory optOutFactory = VertxTcpClientFactory.builder()
+            // Explicit NONE (and default SslOptions) disables hostname verification even with hostnameVerifier=true.
+            final SslOptions noneAlgorithmSsl = SslOptions.builder()
+                .hostnameVerifier(true)
+                .hostnameVerificationAlgorithm("NONE")
+                .trustStore(trustStore)
+                .build();
+            final VertxTcpClientFactory noneAlgorithmFactory = VertxTcpClientFactory.builder()
                 .vertx(vertx)
                 .nodeConfiguration(nodeConfiguration)
                 .tcpTarget(VertxTcpTarget.builder().host("127.0.0.1").port(port).secured(true).build())
-                .tcpOptions(new VertxTcpClientOptions())
-                .sslOptions(optOutSsl)
+                .sslOptions(noneAlgorithmSsl)
                 .build();
-            assertThat(optOutFactory.createNetClientOptions().getHostnameVerificationAlgorithm()).isEmpty();
+            assertThat(noneAlgorithmFactory.createNetClientOptions().getHostnameVerificationAlgorithm()).isEmpty();
 
-            optOutClient = optOutFactory.createTcpClient();
-            optOutSocket = optOutClient.rxConnect(port, "127.0.0.1").blockingGet();
-            assertThat(optOutSocket.isSsl()).isTrue();
-            assertThat(TlsHandshakeInfo.from(optOutSocket.sslSession()).orElseThrow().negotiatedGroup()).isEqualTo("x25519");
+            noneAlgorithmClient = noneAlgorithmFactory.createTcpClient();
+            noneAlgorithmSocket = noneAlgorithmClient.rxConnect(port, "127.0.0.1").blockingGet();
+            assertThat(noneAlgorithmSocket.isSsl()).isTrue();
+            assertThat(TlsHandshakeInfo.from(noneAlgorithmSocket.sslSession()).orElseThrow().negotiatedGroup()).isEqualTo("x25519");
         } finally {
+            if (nullSslOptionsSocket != null) {
+                nullSslOptionsSocket.rxClose().blockingAwait(10, TimeUnit.SECONDS);
+            }
             if (verifiedSocket != null) {
                 verifiedSocket.rxClose().blockingAwait(10, TimeUnit.SECONDS);
             }
-            if (optOutSocket != null) {
-                optOutSocket.rxClose().blockingAwait(10, TimeUnit.SECONDS);
+            if (noneAlgorithmSocket != null) {
+                noneAlgorithmSocket.rxClose().blockingAwait(10, TimeUnit.SECONDS);
+            }
+            if (nullSslOptionsClient != null) {
+                nullSslOptionsClient.rxClose().blockingAwait(10, TimeUnit.SECONDS);
             }
             if (verifiedClient != null) {
                 verifiedClient.rxClose().blockingAwait(10, TimeUnit.SECONDS);
             }
-            if (optOutClient != null) {
-                optOutClient.rxClose().blockingAwait(10, TimeUnit.SECONDS);
+            if (noneAlgorithmClient != null) {
+                noneAlgorithmClient.rxClose().blockingAwait(10, TimeUnit.SECONDS);
             }
             server.rxClose().blockingAwait(10, TimeUnit.SECONDS);
         }

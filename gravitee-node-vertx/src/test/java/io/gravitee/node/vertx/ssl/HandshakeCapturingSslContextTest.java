@@ -151,7 +151,37 @@ class HandshakeCapturingSslContextTest {
     }
 
     @Test
-    void copies_handler_timeouts_and_releases_reference_counted_engine_on_init_failure() {
+    void wrap_single_arg_captures_handshake_info_and_rejects_null_delegate() throws Exception {
+        assertThatThrownBy(() -> HandshakeCapturingSslContext.wrap(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> HandshakeCapturingSslContext.wrap(null, null)).isInstanceOf(NullPointerException.class);
+
+        final SslContext serverCtx = buildServerContext();
+        final SslContext wrappedClientCtx = HandshakeCapturingSslContext.wrap(buildClientContext());
+
+        final EmbeddedChannel client = new EmbeddedChannel();
+        final EmbeddedChannel server = new EmbeddedChannel();
+        try {
+            final SslHandler clientHandler = wrappedClientCtx.newHandler(client.alloc(), "localhost", 8883);
+            final SslHandler serverHandler = serverCtx.newHandler(server.alloc());
+            assertThat(clientHandler).isInstanceOf(HandshakeCapturingSslHandler.class);
+
+            client.pipeline().addLast("ssl", clientHandler);
+            server.pipeline().addLast("ssl", serverHandler);
+
+            pumpHandshake(client, server, clientHandler, serverHandler);
+
+            assertThat(clientHandler.handshakeFuture().isSuccess()).isTrue();
+            final TlsHandshakeInfo info = TlsHandshakeInfo.from(clientHandler.engine().getSession()).orElseThrow();
+            assertThat(info.offeredGroups()).isNotEmpty();
+            assertThat(info.negotiatedGroup()).isNotBlank();
+        } finally {
+            client.finishAndReleaseAll();
+            server.finishAndReleaseAll();
+        }
+    }
+
+    @Test
+    void copies_handler_timeouts_forwards_reference_counting_and_releases_engine_on_init_failure() {
         final SSLEngine okEngine = mock(SSLEngine.class);
         final SslHandler builtHandler = new SslHandler(okEngine, false);
         builtHandler.setHandshakeTimeoutMillis(12_345L);
@@ -162,18 +192,30 @@ class HandshakeCapturingSslContextTest {
         when(delegate.newHandler(any(ByteBufAllocator.class))).thenReturn(builtHandler);
         when(((ReferenceCounted) delegate).refCnt()).thenReturn(1);
         when(((ReferenceCounted) delegate).release()).thenReturn(true);
+        when(((ReferenceCounted) delegate).release(2)).thenReturn(true);
 
-        final SslContext wrapped = HandshakeCapturingSslContext.wrap(delegate, null);
+        final SslContext wrapped = HandshakeCapturingSslContext.wrap(delegate);
         assertThat(wrapped).isInstanceOf(ReferenceCounted.class);
-        assertThat(((ReferenceCounted) wrapped).refCnt()).isEqualTo(1);
+        final ReferenceCounted rcWrapped = (ReferenceCounted) wrapped;
+        assertThat(rcWrapped.refCnt()).isEqualTo(1);
+        assertThat(rcWrapped.retain()).isSameAs(wrapped);
+        assertThat(rcWrapped.retain(2)).isSameAs(wrapped);
+        assertThat(rcWrapped.touch()).isSameAs(wrapped);
+        assertThat(rcWrapped.touch("hint")).isSameAs(wrapped);
+        verify((ReferenceCounted) delegate).retain();
+        verify((ReferenceCounted) delegate).retain(2);
+        verify((ReferenceCounted) delegate).touch();
+        verify((ReferenceCounted) delegate).touch("hint");
 
         final SslHandler capturing = wrapped.newHandler(ByteBufAllocator.DEFAULT);
         assertThat(capturing).isInstanceOf(HandshakeCapturingSslHandler.class);
         assertThat(capturing.getHandshakeTimeoutMillis()).isEqualTo(12_345L);
         assertThat(capturing.getCloseNotifyFlushTimeoutMillis()).isEqualTo(2_345L);
         assertThat(capturing.getCloseNotifyReadTimeoutMillis()).isEqualTo(3_456L);
-        assertThat(((ReferenceCounted) wrapped).release()).isTrue();
+        assertThat(rcWrapped.release()).isTrue();
+        assertThat(rcWrapped.release(2)).isTrue();
         verify((ReferenceCounted) delegate).release();
+        verify((ReferenceCounted) delegate).release(2);
 
         final SSLEngine failingEngine = mock(SSLEngine.class, withSettings().extraInterfaces(ReferenceCounted.class));
         when(failingEngine.getSSLParameters()).thenThrow(new IllegalStateException("named groups unsupported"));
@@ -185,6 +227,16 @@ class HandshakeCapturingSslContextTest {
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("named groups unsupported");
         verify((ReferenceCounted) failingEngine).release();
+
+        final SSLEngine failingHandlerEngine = mock(SSLEngine.class, withSettings().extraInterfaces(ReferenceCounted.class));
+        when(failingHandlerEngine.getSSLParameters()).thenThrow(new IllegalStateException("handler named groups unsupported"));
+        final SslHandler failingBuiltHandler = new SslHandler(failingHandlerEngine, false);
+        when(failingDelegate.newHandler(any(ByteBufAllocator.class))).thenReturn(failingBuiltHandler);
+
+        assertThatThrownBy(() -> failingCtx.newHandler(ByteBufAllocator.DEFAULT))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("handler named groups unsupported");
+        verify((ReferenceCounted) failingHandlerEngine).release();
     }
 
     private SslContext buildServerContext() throws Exception {

@@ -50,17 +50,21 @@ final class TlsHandshakeCapture {
     }
 
     private static void readFromBuffer(TlsHandshakeMessageReader flight, ByteBuffer buffer, int index, int length) {
-        if (length <= 0 || flight.isDone()) {
-            return;
+        int offset = index;
+        int remaining = length;
+        while (remaining > 0 && !flight.isDone()) {
+            final int capacity = flight.remainingCapacity();
+            if (capacity <= 0) {
+                flight.stop();
+                return;
+            }
+            final int toCopy = Math.min(remaining, capacity);
+            final byte[] bytes = new byte[toCopy];
+            buffer.get(offset, bytes);
+            flight.read(bytes);
+            offset += toCopy;
+            remaining -= toCopy;
         }
-        final int toCopy = Math.min(length, flight.remainingCapacity());
-        if (toCopy <= 0) {
-            flight.stop();
-            return;
-        }
-        final byte[] bytes = new byte[toCopy];
-        buffer.get(index, bytes);
-        flight.read(bytes);
     }
 
     boolean isClientFlightDone() {

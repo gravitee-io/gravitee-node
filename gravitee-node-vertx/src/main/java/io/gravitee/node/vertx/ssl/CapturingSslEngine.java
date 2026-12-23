@@ -297,13 +297,13 @@ public class CapturingSslEngine extends SSLEngine {
                         observe(active, buffer, posBefore, length, fromClient);
                     }
                 }
-                if (isHandshakeCompleted(status, active)) {
+                if (isHandshakeCompleted(status)) {
                     completedSession = publishLocked(active);
                 }
             }
         } catch (Exception e) {
             capture = null;
-            log.warn("TLS handshake observation failed for peer {}:{}", getPeerHost(), getPeerPort(), e);
+            log.warn("TLS handshake observation failed{}", peerDescription(), e);
             return;
         }
         notifyListener(completedSession);
@@ -321,7 +321,6 @@ public class CapturingSslEngine extends SSLEngine {
                     return;
                 }
                 if (
-                    active.isComplete() &&
                     delegate.getHandshakeStatus() == SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING &&
                     isValidSession(delegate.getSession())
                 ) {
@@ -330,7 +329,7 @@ public class CapturingSslEngine extends SSLEngine {
             }
         } catch (Exception e) {
             capture = null;
-            log.warn("TLS handshake observation failed after delegated task for peer {}:{}", getPeerHost(), getPeerPort(), e);
+            log.warn("TLS handshake observation failed after delegated task{}", peerDescription(), e);
             return;
         }
         notifyListener(completedSession);
@@ -345,16 +344,11 @@ public class CapturingSslEngine extends SSLEngine {
         }
     }
 
-    private boolean isHandshakeCompleted(SSLEngineResult.HandshakeStatus status, TlsHandshakeCapture active) {
+    private boolean isHandshakeCompleted(SSLEngineResult.HandshakeStatus status) {
         if (status == SSLEngineResult.HandshakeStatus.FINISHED) {
             return true;
         }
-        return (
-            status == SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING &&
-            observedBytes &&
-            active.isComplete() &&
-            isValidSession(delegate.getSession())
-        );
+        return (status == SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING && observedBytes && isValidSession(delegate.getSession()));
     }
 
     private SSLSession publishLocked(TlsHandshakeCapture active) {
@@ -374,8 +368,17 @@ public class CapturingSslEngine extends SSLEngine {
         try {
             onHandshakeComplete.accept(session);
         } catch (Exception e) {
-            log.warn("TLS handshake completion listener failed for peer {}:{}", getPeerHost(), getPeerPort(), e);
+            log.warn("TLS handshake completion listener failed{}", peerDescription(), e);
         }
+    }
+
+    private String peerDescription() {
+        final String host = getPeerHost();
+        final int port = getPeerPort();
+        if (host == null) {
+            return "";
+        }
+        return port >= 0 ? " for peer " + host + ":" + port : " for peer " + host;
     }
 
     private static boolean isValidSession(SSLSession session) {

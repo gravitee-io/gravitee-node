@@ -205,6 +205,77 @@ class TlsHandshakeCaptureTest {
 
             assertThat(capture.isClientFlightDone()).isTrue();
         }
+
+        @Test
+        void should_read_over_capacity_multi_record_byte_buffers_without_truncating() {
+            // 4 ChangeCipherSpec records of 16 KiB each exceed the 64 KiB reader buffer on their own;
+            // the trailing ClientHello / ServerHello must still be parsed cleanly without losing sync.
+            final ByteArrayOutputStream clientStream = new ByteArrayOutputStream();
+            final ByteArrayOutputStream serverStream = new ByteArrayOutputStream();
+            for (int i = 0; i < 4; i++) {
+                clientStream.writeBytes(ccsRecord(16_384));
+                serverStream.writeBytes(ccsRecord(16_384));
+            }
+            clientStream.writeBytes(record(clientHello(List.of(0x11ec, 0x001d), List.of(0x11ec), SERVER_NAME)));
+            serverStream.writeBytes(record(serverHello(false, 0x11ec)));
+
+            final byte[] clientPayload = clientStream.toByteArray();
+            final byte[] serverPayload = serverStream.toByteArray();
+            assertThat(clientPayload.length).isGreaterThan(64 * 1024);
+            assertThat(serverPayload.length).isGreaterThan(64 * 1024);
+
+            final int prefixOffset = 7;
+            final ByteBuffer clientBuf = ByteBuffer.allocate(prefixOffset + clientPayload.length + 5);
+            clientBuf.position(prefixOffset);
+            clientBuf.put(clientPayload);
+            clientBuf.position(3);
+            clientBuf.limit(prefixOffset + clientPayload.length);
+
+            final ByteBuffer serverBuf = ByteBuffer.allocateDirect(prefixOffset + serverPayload.length + 5);
+            serverBuf.position(prefixOffset);
+            serverBuf.put(serverPayload);
+            serverBuf.position(2);
+            serverBuf.limit(prefixOffset + serverPayload.length);
+
+            final TlsHandshakeCapture capture = new TlsHandshakeCapture();
+            capture.clientBytes(clientBuf, prefixOffset, clientPayload.length);
+            capture.serverBytes(serverBuf, prefixOffset, serverPayload.length);
+
+            final TlsHandshakeInfo info = capture.info();
+            assertThat(info.offeredGroups()).containsExactly("X25519MLKEM768", "x25519");
+            assertThat(info.negotiatedGroup()).isEqualTo("X25519MLKEM768");
+            assertThat(info.serverName()).isEqualTo(SERVER_NAME);
+            assertThat(capture.isServerFlightDone()).isTrue();
+            assertThat(clientBuf.position()).isEqualTo(3);
+            assertThat(clientBuf.limit()).isEqualTo(prefixOffset + clientPayload.length);
+            assertThat(serverBuf.position()).isEqualTo(2);
+            assertThat(serverBuf.limit()).isEqualTo(prefixOffset + serverPayload.length);
+        }
+
+        @Test
+        void should_stop_cleanly_when_over_capacity_byte_buffer_overflows_handshake_message_buffer() {
+            // Five 14 KiB handshake records carrying one oversized message exceed the 64 KiB message limit.
+            final ByteArrayOutputStream stream = new ByteArrayOutputStream();
+            final byte[] bigFragment = new byte[14 * 1024];
+            bigFragment[0] = 11; // Certificate message
+            bigFragment[1] = 0x01;
+            bigFragment[2] = 0x20;
+            bigFragment[3] = 0x00;
+            stream.writeBytes(record(bigFragment));
+            final byte[] continuation = new byte[14 * 1024];
+            for (int i = 0; i < 4; i++) {
+                stream.writeBytes(record(continuation));
+            }
+            final byte[] payload = stream.toByteArray();
+            assertThat(payload.length).isGreaterThan(64 * 1024);
+
+            final ByteBuffer buffer = ByteBuffer.wrap(payload);
+            final TlsHandshakeCapture capture = new TlsHandshakeCapture();
+            assertThatCode(() -> capture.clientBytes(buffer, 0, payload.length)).doesNotThrowAnyException();
+            assertThat(capture.isClientFlightDone()).isTrue();
+            assertThat(buffer.position()).isZero();
+            assertThat(buffer.limit()).isEqualTo(payload.length);
+        }
     }
 
     private static TlsHandshakeCapture handshake(String protocol, List<String> clientGroups, List<String> serverGroups) throws Exception {
@@ -365,6 +436,14 @@ class TlsHandshakeCaptureTest {
         record.writeBytes(new byte[] { 22, 3, 1 });
         u16(record, fragment.length);
         record.writeBytes(fragment);
+        return record.toByteArray();
+    }
+
+    private static byte[] ccsRecord(int payloadLength) {
+        final ByteArrayOutputStream record = new ByteArrayOutputStream();
+        record.writeBytes(new byte[] { 20, 3, 1 });
+        u16(record, payloadLength);
+        record.writeBytes(new byte[payloadLength]);
         return record.toByteArray();
     }
 

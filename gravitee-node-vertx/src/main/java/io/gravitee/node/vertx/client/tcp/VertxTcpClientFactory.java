@@ -35,14 +35,13 @@ public class VertxTcpClientFactory {
     private VertxTcpProxyOptions proxyOptions;
 
     public NetClient createTcpClient() {
-        if (tcpOptions == null) {
-            tcpOptions = new VertxTcpClientOptions();
-        }
-
         return vertx.createNetClient(createNetClientOptions());
     }
 
     NetClientOptions createNetClientOptions() {
+        if (tcpOptions == null) {
+            tcpOptions = new VertxTcpClientOptions();
+        }
         var clientOptions = new NetClientOptions().setMetricsName("tcp-client");
         clientOptions
             .setConnectTimeout(tcpOptions.getConnectTimeout())
@@ -101,32 +100,40 @@ public class VertxTcpClientFactory {
     private void configureSsl(final NetClientOptions clientOptions) {
         final boolean secured = tcpTarget != null && tcpTarget.isSecured();
         clientOptions.setSsl(secured);
-        if (!secured && sslOptions == null) {
-            return;
-        }
-        final SslOptions effectiveSslOptions = sslOptions != null ? sslOptions : new SslOptions();
-        // FIXME: we should avoid using APIM property at node level.
-        effectiveSslOptions.setOpenSsl(
-            Boolean.TRUE.equals(
-                nodeConfiguration.getProperty(TCP_SSL_OPENSSL_CONFIGURATION, Boolean.class, effectiveSslOptions.isOpenSsl())
-            )
-        );
-        try {
-            applySslClientOption(clientOptions, effectiveSslOptions);
-        } catch (KeyStore.KeyStoreCertOptionsException | TrustStore.TrustOptionsException e) {
-            throw new IllegalArgumentException(e.getMessage() + " for " + tcpTarget);
+        if (sslOptions != null) {
+            // FIXME: we should avoid using APIM property at node level.
+            sslOptions.setOpenSsl(
+                Boolean.TRUE.equals(nodeConfiguration.getProperty(TCP_SSL_OPENSSL_CONFIGURATION, Boolean.class, sslOptions.isOpenSsl()))
+            );
+            try {
+                configureSslClientOption(clientOptions, sslOptions);
+            } catch (KeyStore.KeyStoreCertOptionsException | TrustStore.TrustOptionsException e) {
+                throw new IllegalArgumentException(e.getMessage() + " for " + tcpTarget);
+            }
+        } else if (secured) {
+            // FIXME: we should avoid using APIM property at node level.
+            final boolean openSsl = Boolean.TRUE.equals(nodeConfiguration.getProperty(TCP_SSL_OPENSSL_CONFIGURATION, Boolean.class, false));
+            clientOptions.setSslEngineOptions(SslEngineOptionsFactory.create(openSsl, null));
+            // Vert.x 5 NetClient requires initialized ClientSSLOptions with a non-null hostnameVerificationAlgorithm.
+            clientOptions.setHostnameVerificationAlgorithm("");
         }
     }
 
     public static void configureSslClientOption(NetClientOptions clientOptions, SslOptions sslOptions)
         throws KeyStore.KeyStoreCertOptionsException, TrustStore.TrustOptionsException {
-        applySslClientOption(clientOptions, sslOptions != null ? sslOptions : new SslOptions());
-    }
-
-    private static void applySslClientOption(NetClientOptions clientOptions, SslOptions sslOptions)
-        throws KeyStore.KeyStoreCertOptionsException, TrustStore.TrustOptionsException {
+        if (sslOptions == null) {
+            clientOptions.setSslEngineOptions(SslEngineOptionsFactory.create(false, null));
+            clientOptions.setHostnameVerificationAlgorithm("");
+            return;
+        }
         clientOptions.setSslEngineOptions(SslEngineOptionsFactory.create(sslOptions.isOpenSsl(), sslOptions.getNamedGroups()));
-        clientOptions.setHostnameVerificationAlgorithm(sslOptions.effectiveHostnameVerificationAlgorithm());
+
+        final String hostnameVerificationAlgorithm = sslOptions.getHostnameVerificationAlgorithm();
+        if (sslOptions.isTrustAll() || hostnameVerificationAlgorithm == null || "NONE".equalsIgnoreCase(hostnameVerificationAlgorithm)) {
+            clientOptions.setHostnameVerificationAlgorithm("");
+        } else {
+            clientOptions.setHostnameVerificationAlgorithm(hostnameVerificationAlgorithm);
+        }
 
         if (sslOptions.isTrustAll()) {
             TrustAllTrustOptions.applyTo(clientOptions);

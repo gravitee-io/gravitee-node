@@ -19,6 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -281,6 +283,64 @@ class CapturingSslEngineTest {
 
         final SSLEngineResult result = engine.wrap(ByteBuffer.allocate(0), ByteBuffer.allocate(16));
         assertThat(result.getHandshakeStatus()).isEqualTo(HandshakeStatus.FINISHED);
+    }
+
+    @Test
+    void should_publish_after_delegated_task_even_when_capture_flights_are_not_complete() throws Exception {
+        // Produce a real ClientHello record from a JDK client engine so offered groups and SNI are populated,
+        // while no ServerKeyExchange/ServerHelloDone is ever fed (simulating a resumed TLS 1.2 handshake that
+        // finishes inside a delegated task).
+        final SSLEngine realClient = clientContext.createSSLEngine(SERVER_NAME, 443);
+        realClient.setUseClientMode(true);
+        configureEngine(realClient, "TLSv1.2", List.of("secp256r1"), SERVER_NAME);
+        realClient.beginHandshake();
+        final ByteBuffer clientHelloBuf = ByteBuffer.allocate(realClient.getSession().getPacketBufferSize());
+        realClient.wrap(ByteBuffer.allocate(0), clientHelloBuf);
+        clientHelloBuf.flip();
+        final byte[] clientHelloRecord = new byte[clientHelloBuf.remaining()];
+        clientHelloBuf.get(clientHelloRecord);
+
+        final AtomicReference<HandshakeStatus> handshakeStatus = new AtomicReference<>(HandshakeStatus.NEED_TASK);
+        final AtomicReference<Object> publishedInfo = new AtomicReference<>();
+        final SSLSession validSession = mock(SSLSession.class);
+        when(validSession.isValid()).thenReturn(true);
+        when(validSession.getCipherSuite()).thenReturn("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256");
+        doAnswer(inv -> {
+            publishedInfo.set(inv.getArgument(1));
+            return null;
+        })
+            .when(validSession)
+            .putValue(eq(TlsHandshakeInfo.SESSION_KEY), any());
+        when(validSession.getValue(TlsHandshakeInfo.SESSION_KEY)).thenAnswer(inv -> publishedInfo.get());
+
+        final SSLEngine delegate = mock(SSLEngine.class);
+        when(delegate.getPeerHost()).thenReturn(null);
+        when(delegate.getPeerPort()).thenReturn(-1);
+        when(delegate.getUseClientMode()).thenReturn(true);
+        when(delegate.getHandshakeStatus()).thenAnswer(inv -> handshakeStatus.get());
+        when(delegate.getSession()).thenAnswer(inv -> handshakeStatus.get() == HandshakeStatus.NOT_HANDSHAKING ? validSession : null);
+        when(delegate.wrap(any(ByteBuffer.class), any(ByteBuffer.class))).thenAnswer(inv -> {
+            final ByteBuffer dst = inv.getArgument(1);
+            dst.put(clientHelloRecord);
+            return new SSLEngineResult(SSLEngineResult.Status.OK, HandshakeStatus.NEED_TASK, 0, clientHelloRecord.length);
+        });
+        when(delegate.getDelegatedTask()).thenReturn(() -> handshakeStatus.set(HandshakeStatus.NOT_HANDSHAKING));
+
+        final AtomicInteger callbackCount = new AtomicInteger();
+        final CapturingSslEngine engine = new CapturingSslEngine(delegate, session -> callbackCount.incrementAndGet());
+
+        engine.wrap(ByteBuffer.allocate(0), ByteBuffer.allocate(clientHelloRecord.length + 64));
+        assertThat(publishedInfo.get()).isNull();
+        assertThat(callbackCount.get()).isZero();
+
+        final Runnable task = engine.getDelegatedTask();
+        assertThat(task).isNotNull();
+        task.run();
+
+        assertThat(callbackCount.get()).isEqualTo(1);
+        final TlsHandshakeInfo info = TlsHandshakeInfo.from(validSession).orElseThrow();
+        assertThat(info.offeredGroups()).containsExactly("secp256r1");
+        assertThat(info.serverName()).isEqualTo(SERVER_NAME);
     }
 
     private static void configureEngine(SSLEngine engine, String protocol, List<String> groups, String sni) {

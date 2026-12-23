@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
+import javax.annotation.Nullable;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSession;
@@ -37,7 +38,7 @@ import javax.net.ssl.SSLSessionContext;
  * {@code Executor} overloads (used by Vert.x) and the non-{@code Executor} overloads (used by Netty clients such as
  * HiveMQ) wrap the handler in {@link HandshakeCapturingSslHandler}.
  * <p>
- * Note on {@link #newHandler} vs {@link #newEngine}: handshake byte capture and {@code onHandshakeSuccess} callbacks
+ * Note on {@link #newHandler} vs {@link #newEngine}: handshake byte capture and {@code onHandshakeComplete} callbacks
  * are attached only to Netty handlers returned by {@code newHandler(...)}. Direct callers of {@link #newEngine} receive
  * the delegate's {@link SSLEngine} with configured named groups applied, without Netty pipeline capture or callback
  * invocation. When the wrapped {@link SslContext} implements {@link ReferenceCounted} (such as OpenSSL contexts), the
@@ -47,40 +48,49 @@ public class HandshakeCapturingSslContext extends SslContext {
 
     private final SslContext context;
     private final String[] namedGroups;
-    private final Consumer<SSLSession> onHandshakeSuccess;
+    private final Consumer<SSLSession> onHandshakeComplete;
 
-    /**
-     * @param namedGroups the groups to restrict the engines to, {@code null} to keep the engine default
-     */
-    HandshakeCapturingSslContext(SslContext context, String[] namedGroups) {
-        this(context, namedGroups, null);
-    }
-
-    private HandshakeCapturingSslContext(SslContext context, String[] namedGroups, Consumer<SSLSession> onHandshakeSuccess) {
+    private HandshakeCapturingSslContext(SslContext context, String[] namedGroups, @Nullable Consumer<SSLSession> onHandshakeComplete) {
         this.context = Objects.requireNonNull(context, "context");
         this.namedGroups = namedGroups;
-        this.onHandshakeSuccess = onHandshakeSuccess;
+        this.onHandshakeComplete = onHandshakeComplete;
     }
 
     static SslContext create(SslContext context, String[] namedGroups) {
         return create(context, namedGroups, null);
     }
 
-    private static SslContext create(SslContext context, String[] namedGroups, Consumer<SSLSession> onHandshakeSuccess) {
+    private static SslContext create(SslContext context, String[] namedGroups, @Nullable Consumer<SSLSession> onHandshakeComplete) {
         Objects.requireNonNull(context, "context");
         if (context instanceof ReferenceCounted) {
-            return new ReferenceCountedHandshakeCapturingSslContext(context, namedGroups, onHandshakeSuccess);
+            return new ReferenceCountedHandshakeCapturingSslContext(context, namedGroups, onHandshakeComplete);
         }
-        return new HandshakeCapturingSslContext(context, namedGroups, onHandshakeSuccess);
+        return new HandshakeCapturingSslContext(context, namedGroups, onHandshakeComplete);
     }
 
     /**
      * Wraps a Netty {@link SslContext} so every handler created via {@code newHandler(...)} captures TLS handshake
-     * metadata (including PQC key exchange groups) onto its {@link SSLSession} and notifies {@code onHandshakeSuccess}
-     * on completion. Callers using {@link #newEngine} directly do not receive handshake capture or callbacks.
+     * metadata (including PQC key exchange groups) onto its {@link SSLSession}.
+     *
+     * @see #wrap(SslContext, Consumer)
      */
-    public static SslContext wrap(SslContext context, Consumer<SSLSession> onHandshakeSuccess) {
-        return create(context, null, onHandshakeSuccess);
+    public static SslContext wrap(SslContext context) {
+        return wrap(context, null);
+    }
+
+    /**
+     * Wraps a Netty {@link SslContext} so every handler created via {@code newHandler(...)} captures TLS handshake
+     * metadata (including PQC key exchange groups) onto its {@link SSLSession} and optionally notifies
+     * {@code onHandshakeComplete} when the handshake succeeds. Callers using {@link #newEngine} directly do not
+     * receive handshake capture or callbacks.
+     * <p>
+     * Because Netty's {@link SslContext} does not expose its {@code startTls} setting, this wrapper constructs
+     * handlers with {@code startTls = false} (same constraint as {@link io.netty.handler.ssl.DelegatingSslContext}).
+     * Re-wrapping an existing {@link HandshakeCapturingSslContext} replaces the inner handler and discards the inner
+     * wrapper's callback.
+     */
+    public static SslContext wrap(SslContext context, @Nullable Consumer<SSLSession> onHandshakeComplete) {
+        return create(context, null, onHandshakeComplete);
     }
 
     @Override
@@ -110,7 +120,7 @@ public class HandshakeCapturingSslContext extends SslContext {
 
     /**
      * Creates a delegate {@link SSLEngine} with configured named groups applied. Does not install handshake capture
-     * or invoke {@code onHandshakeSuccess}; use {@code newHandler(...)} for Netty pipeline handshake capture.
+     * or invoke {@code onHandshakeComplete}; use {@code newHandler(...)} for Netty pipeline handshake capture.
      */
     @Override
     public SSLEngine newEngine(ByteBufAllocator alloc) {
@@ -119,7 +129,7 @@ public class HandshakeCapturingSslContext extends SslContext {
 
     /**
      * Creates a delegate {@link SSLEngine} with configured named groups applied. Does not install handshake capture
-     * or invoke {@code onHandshakeSuccess}; use {@code newHandler(...)} for Netty pipeline handshake capture.
+     * or invoke {@code onHandshakeComplete}; use {@code newHandler(...)} for Netty pipeline handshake capture.
      */
     @Override
     public SSLEngine newEngine(ByteBufAllocator alloc, String peerHost, int peerPort) {
@@ -174,8 +184,8 @@ public class HandshakeCapturingSslContext extends SslContext {
         try {
             initEngine(engine);
             final HandshakeCapturingSslHandler handler = executor != null
-                ? new HandshakeCapturingSslHandler(engine, startTls, executor, onHandshakeSuccess)
-                : new HandshakeCapturingSslHandler(engine, startTls, onHandshakeSuccess);
+                ? new HandshakeCapturingSslHandler(engine, startTls, executor, onHandshakeComplete)
+                : new HandshakeCapturingSslHandler(engine, startTls, onHandshakeComplete);
             handler.setHandshakeTimeoutMillis(built.getHandshakeTimeoutMillis());
             handler.setCloseNotifyFlushTimeoutMillis(built.getCloseNotifyFlushTimeoutMillis());
             handler.setCloseNotifyReadTimeoutMillis(built.getCloseNotifyReadTimeoutMillis());
@@ -195,9 +205,9 @@ public class HandshakeCapturingSslContext extends SslContext {
         private ReferenceCountedHandshakeCapturingSslContext(
             SslContext context,
             String[] namedGroups,
-            Consumer<SSLSession> onHandshakeSuccess
+            @Nullable Consumer<SSLSession> onHandshakeComplete
         ) {
-            super(context, namedGroups, onHandshakeSuccess);
+            super(context, namedGroups, onHandshakeComplete);
             this.referenceCounted = (ReferenceCounted) context;
         }
 
