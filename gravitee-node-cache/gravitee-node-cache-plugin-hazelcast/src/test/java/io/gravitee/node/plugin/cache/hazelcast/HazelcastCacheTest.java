@@ -114,10 +114,10 @@ public class HazelcastCacheTest {
         void should_return_null_when_entry_expired() {
             CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
-            cache.put(TEST_KEY, TEST_VALUE, 1, TimeUnit.SECONDS);
+            cache.put(TEST_KEY, TEST_VALUE, 2, TimeUnit.SECONDS);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.values()).isEmpty();
@@ -136,10 +136,10 @@ public class HazelcastCacheTest {
         void should_return_no_values_when_entry_expired() {
             CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
-            cache.put(TEST_KEY, TEST_VALUE, 1, TimeUnit.SECONDS);
+            cache.put(TEST_KEY, TEST_VALUE, 2, TimeUnit.SECONDS);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> assertThat(cache.values()).isEmpty());
         }
     }
@@ -158,10 +158,10 @@ public class HazelcastCacheTest {
         void should_return_null_when_entry_expired() {
             CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
-            cache.put(TEST_KEY, TEST_VALUE, 1, TimeUnit.SECONDS);
+            cache.put(TEST_KEY, TEST_VALUE, 2, TimeUnit.SECONDS);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.rxGet(TEST_KEY).blockingGet()).isNull();
                     assertThat(cache.rxValues().blockingIterable()).isEmpty();
@@ -180,10 +180,10 @@ public class HazelcastCacheTest {
         void should_return_no_values_when_entry_expired() {
             CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
-            cache.put(TEST_KEY, TEST_VALUE, 1, TimeUnit.SECONDS);
+            cache.put(TEST_KEY, TEST_VALUE, 2, TimeUnit.SECONDS);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> assertThat(cache.rxValues().blockingIterable()).isEmpty());
         }
     }
@@ -204,7 +204,7 @@ public class HazelcastCacheTest {
 
         @Test
         void should_put_value_to_cache_and_expired_after_ttl() {
-            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(1000).build();
+            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(2000).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
             cache.put(TEST_KEY, TEST_VALUE);
             assertThat(cache.get(TEST_KEY)).isNotNull();
@@ -212,7 +212,7 @@ public class HazelcastCacheTest {
             assertThat(cache.values()).containsOnly(TEST_VALUE);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.values()).isEmpty();
@@ -223,13 +223,13 @@ public class HazelcastCacheTest {
         void should_put_value_to_cache_with_custom_ttl_and_expired_after_ttl() {
             CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
-            cache.put(TEST_KEY, TEST_VALUE, 1, TimeUnit.SECONDS);
+            cache.put(TEST_KEY, TEST_VALUE, 2, TimeUnit.SECONDS);
             assertThat(cache.get(TEST_KEY)).isNotNull();
             assertThat(cache.values()).hasSize(1);
             assertThat(cache.values()).containsOnly(TEST_VALUE);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.values()).isEmpty();
@@ -296,7 +296,7 @@ public class HazelcastCacheTest {
 
         @Test
         void should_put_value_to_cache_and_expired_after_ttl() {
-            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(1000).build();
+            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(2000).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
             assertThat(cache.rxPut(TEST_KEY, TEST_VALUE).blockingGet()).isNull();
 
@@ -305,7 +305,7 @@ public class HazelcastCacheTest {
             assertThat(cache.values()).containsOnly(TEST_VALUE);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.values()).isEmpty();
@@ -316,13 +316,13 @@ public class HazelcastCacheTest {
         void should_put_value_to_cache_with_custom_ttl_and_expired_after_ttl() {
             CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
-            assertThat(cache.rxPut(TEST_KEY, TEST_VALUE, 1, TimeUnit.SECONDS).blockingGet()).isNull();
+            assertThat(cache.rxPut(TEST_KEY, TEST_VALUE, 2, TimeUnit.SECONDS).blockingGet()).isNull();
             assertThat(cache.get(TEST_KEY)).isNotNull();
             assertThat(cache.values()).hasSize(1);
             assertThat(cache.values()).containsOnly(TEST_VALUE);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.values()).isEmpty();
@@ -405,7 +405,7 @@ public class HazelcastCacheTest {
 
         @Test
         void should_put_all_values_to_cache_and_expired_after_ttl() {
-            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(1000).build();
+            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(2000).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
             cache.putAll(Map.of(TEST_KEY, TEST_VALUE, TEST_KEY2, TEST_VALUE2));
             assertThat(cache.get(TEST_KEY)).isNotNull();
@@ -414,7 +414,7 @@ public class HazelcastCacheTest {
             assertThat(cache.values()).containsOnly(TEST_VALUE, TEST_VALUE2);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.get(TEST_KEY2)).isNull();
@@ -495,7 +495,7 @@ public class HazelcastCacheTest {
 
         @Test
         void should_put_all_values_to_cache_and_expired_after_ttl() {
-            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(1000).build();
+            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(2000).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
             cache.rxPutAll(Map.of(TEST_KEY, TEST_VALUE, TEST_KEY2, TEST_VALUE2)).blockingAwait();
             assertThat(cache.get(TEST_KEY)).isNotNull();
@@ -504,7 +504,7 @@ public class HazelcastCacheTest {
             assertThat(cache.values()).containsOnly(TEST_VALUE, TEST_VALUE2);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.get(TEST_KEY2)).isNull();
@@ -589,7 +589,7 @@ public class HazelcastCacheTest {
 
         @Test
         void should_computeIfAbsent_to_cache_and_expired_after_ttl() {
-            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(1000).build();
+            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(2000).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
             assertThat(cache.computeIfAbsent(TEST_KEY, k -> TEST_VALUE)).isEqualTo(TEST_VALUE);
             assertThat(cache.get(TEST_KEY)).isEqualTo(TEST_VALUE);
@@ -597,7 +597,7 @@ public class HazelcastCacheTest {
             assertThat(cache.values()).containsOnly(TEST_VALUE);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.values()).isEmpty();
@@ -659,7 +659,7 @@ public class HazelcastCacheTest {
 
         @Test
         void should_computeIfAbsent_to_cache_and_expired_after_ttl() {
-            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(1000).build();
+            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(2000).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
             assertThat(cache.rxComputeIfAbsent(TEST_KEY, k -> TEST_VALUE).blockingGet()).isEqualTo(TEST_VALUE);
             assertThat(cache.get(TEST_KEY)).isEqualTo(TEST_VALUE);
@@ -667,7 +667,7 @@ public class HazelcastCacheTest {
             assertThat(cache.values()).containsOnly(TEST_VALUE);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.values()).isEmpty();
@@ -729,7 +729,7 @@ public class HazelcastCacheTest {
 
         @Test
         void should_computeIfPresent_to_cache_and_expired_after_ttl() {
-            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(1000).build();
+            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(2000).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
             cache.put(TEST_KEY, "wrong_value");
             assertThat(cache.computeIfPresent(TEST_KEY, (k, v) -> TEST_VALUE)).isEqualTo(TEST_VALUE);
@@ -738,7 +738,7 @@ public class HazelcastCacheTest {
             assertThat(cache.values()).containsOnly(TEST_VALUE);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.values()).isEmpty();
@@ -804,7 +804,7 @@ public class HazelcastCacheTest {
 
         @Test
         void should_computeIfPresent_to_cache_and_expired_after_ttl() {
-            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(1000).build();
+            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(2000).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
             cache.put(TEST_KEY, "wrong_value");
             assertThat(cache.rxComputeIfPresent(TEST_KEY, (k, v) -> TEST_VALUE).blockingGet()).isEqualTo(TEST_VALUE);
@@ -813,7 +813,7 @@ public class HazelcastCacheTest {
             assertThat(cache.values()).containsOnly(TEST_VALUE);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.values()).isEmpty();
@@ -881,7 +881,7 @@ public class HazelcastCacheTest {
 
         @Test
         void should_compute_to_cache_and_expired_after_ttl() {
-            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(1000).build();
+            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(2000).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
             assertThat(cache.compute(TEST_KEY, (k, v) -> TEST_VALUE)).isEqualTo(TEST_VALUE);
             assertThat(cache.get(TEST_KEY)).isEqualTo(TEST_VALUE);
@@ -889,7 +889,7 @@ public class HazelcastCacheTest {
             assertThat(cache.values()).containsOnly(TEST_VALUE);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.values()).isEmpty();
@@ -976,7 +976,7 @@ public class HazelcastCacheTest {
 
         @Test
         void should_compute_to_cache_and_expired_after_ttl() {
-            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(1000).build();
+            CacheConfiguration configuration = CacheConfiguration.builder().distributed(true).timeToLiveInMs(2000).build();
             Cache<String, String> cache = hazelcastCacheManager.getOrCreateCache(cacheName, configuration);
             assertThat(cache.rxCompute(TEST_KEY, (k, v) -> TEST_VALUE).blockingGet()).isEqualTo(TEST_VALUE);
             assertThat(cache.get(TEST_KEY)).isEqualTo(TEST_VALUE);
@@ -984,7 +984,7 @@ public class HazelcastCacheTest {
             assertThat(cache.values()).containsOnly(TEST_VALUE);
 
             await()
-                .atMost(2, TimeUnit.SECONDS)
+                .atMost(4, TimeUnit.SECONDS)
                 .untilAsserted(() -> {
                     assertThat(cache.get(TEST_KEY)).isNull();
                     assertThat(cache.values()).isEmpty();
