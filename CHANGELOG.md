@@ -1,3 +1,10 @@
+# [10.0.0-alpha.9](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.8...10.0.0-alpha.9) (2026-12-23)
+
+
+### Bug Fixes
+
+* **hazelcast:** warn when a member listens on all network interfaces ([23d353c](https://github.com/gravitee-io/gravitee-node/commit/23d353c2d5eea02566f7438b5e663c4490944d2c))
+
 # [10.0.0-alpha.8](https://github.com/gravitee-io/gravitee-node/compare/10.0.0-alpha.7...10.0.0-alpha.8) (2026-12-22)
 
 
