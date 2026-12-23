@@ -1,3 +1,10 @@
+## [7.29.3](https://github.com/gravitee-io/gravitee-node/compare/7.29.2...7.29.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* **hazelcast:** warn when a member listens on all network interfaces ([cf6c7f7](https://github.com/gravitee-io/gravitee-node/commit/cf6c7f7ea0b775355777ea1b7f5b608bb234a73e))
+
 ## [7.29.2](https://github.com/gravitee-io/gravitee-node/compare/7.29.1...7.29.2) (2026-12-18)
 
 
