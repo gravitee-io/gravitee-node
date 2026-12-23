@@ -1,3 +1,10 @@
+## [8.4.3](https://github.com/gravitee-io/gravitee-node/compare/8.4.2...8.4.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* **hazelcast:** warn when a member listens on all network interfaces ([3405f4d](https://github.com/gravitee-io/gravitee-node/commit/3405f4d1bdd1dacea0ca8b4b02fd9748a502b753))
+
 ## [8.4.2](https://github.com/gravitee-io/gravitee-node/compare/8.4.1...8.4.2) (2026-12-18)
 
 
